@@ -166,38 +166,150 @@ function pickView() {
     </section>`;
 }
 
+// [key, label, built yet]
 const TABS = [
-  ['stable', 'Stable'],
-  ['store', 'Store'],
-  ['race', 'Race'],
-  ['deals', 'Deals'],
-  ['board', 'Board'],
+  ['stable', 'Stable', true],
+  ['store', 'Store', true],
+  ['race', 'Race', false],
+  ['deals', 'Deals', false],
+  ['board', 'Board', false],
 ];
+
+const STATS = [
+  ['fast', 'Fast', 'top speed'],
+  ['hit', 'Hit', 'bump damage'],
+  ['horse', 'Horse', 'multiplies item bonuses'],
+  ['pretty', 'Pretty', 'chance for item effects'],
+  ['winning', 'Winning', 'multiplies carrots earned'],
+  ['shoe', 'Shoe', 'recovery and toughness'],
+];
+
+// A honse drawn as its slot grid with a big H on top.
+function honseArt(h, maxPx = 96) {
+  const cell = Math.max(10, Math.min(26, Math.floor(maxPx / Math.max(h.w, h.h))));
+  const slots = '<i></i>'.repeat(h.w * h.h);
+  return `
+    <div class="honse" style="--c:${esc(h.color)};--cell:${cell}px;--w:${h.w};--h:${h.h}">
+      <div class="body">${slots}<b>H</b></div>
+      <div class="legs"><span></span><span></span></div>
+    </div>`;
+}
+
+function statBars(base) {
+  return `<div class="stats">${STATS.map(
+    ([key, label]) => `
+      <div class="stat">
+        <span class="label">${label}</span>
+        <span class="bar">${'<i></i>'.repeat(base[key])}</span>
+        <span class="num">${base[key]}</span>
+      </div>`
+  ).join('')}</div>`;
+}
+
+function stableView() {
+  const me = state.me;
+  if (!me.honses.length) {
+    return `
+      <section class="box">
+        <h2>Stable</h2>
+        <div class="empty-honse">H</div>
+        <p>No honses yet. Your first honse has to be bought.</p>
+        <button class="pink wide" data-act="tab" data-tab="store">Go to the store</button>
+      </section>`;
+  }
+  const cards = me.honses
+    .map(
+      (h) => `
+      <div class="card">
+        <div class="art">${honseArt(h)}</div>
+        <div class="info">
+          <div class="name">${esc(h.name)}</div>
+          <div class="muted">${esc(h.shape)} ${h.w}x${h.h}, ${h.w * h.h} slots</div>
+          ${statBars(h.base)}
+        </div>
+      </div>`
+    )
+    .join('');
+  return `<section class="box"><h2>Stable (${me.honses.length})</h2>${cards}</section>`;
+}
+
+function priceTag(price) {
+  if (price < 0) return `<span class="price neg">Pays you ${-price}</span>`;
+  if (price === 0) return `<span class="price">Free</span>`;
+  return `<span class="price">${price}</span>`;
+}
+
+function storeView() {
+  const me = state.me;
+  const cards = (me.shop || [])
+    .map((h) => {
+      const short = h.price > 0 && me.carrots < h.price;
+      return `
+      <div class="card">
+        <div class="art">${honseArt(h)}</div>
+        <div class="info">
+          <div class="name">${esc(h.name)}</div>
+          <div class="muted">${esc(h.shape)} ${h.w}x${h.h}, ${h.w * h.h} slots</div>
+          ${statBars(h.base)}
+          <div class="buyrow">
+            ${priceTag(h.price)}
+            <button class="lime small" data-act="buyHonse" data-id="${esc(h.id)}" ${short || state.busy ? 'disabled' : ''}>
+              ${short ? 'Too pricey' : 'Buy'}
+            </button>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  return `
+    <section class="box">
+      <h2>Honses for sale</h2>
+      <p class="muted">A new batch arrives after every race.</p>
+      ${cards || '<p>Sold out. More after the next race.</p>'}
+      <details class="legend">
+        <summary>What do the stats do?</summary>
+        ${STATS.map(([, label, what]) => `<div><b>${label}</b>: ${what}</div>`).join('')}
+      </details>
+    </section>
+    <section class="box">
+      <h2>Items</h2>
+      <p class="muted">The item shop opens in step 3.</p>
+    </section>`;
+}
 
 function homeView() {
   const me = state.me;
-  const stable = me.honses.length
-    ? ''
-    : `<div class="empty-honse">H</div>
-       <p>No honses yet. Your first honse has to be bought.</p>
-       <p class="muted">The store opens in step 2.</p>`;
-
+  const body = state.tab === 'store' ? storeView() : stableView();
   return `
     <header class="topbar">
       <div class="who">${esc(me.name)}</div>
       ${carrots(me.carrots)}
       <button class="ghost small" data-act="switch">Switch</button>
     </header>
-    <section class="box">
-      <h2>Stable</h2>
-      ${stable}
-    </section>
+    ${body}
     <nav class="tabs">
       ${TABS.map(
-        ([key, label]) =>
-          `<button class="${state.tab === key ? 'on' : ''}" ${key === 'stable' ? '' : 'disabled'}>${label}</button>`
+        ([key, label, built]) =>
+          `<button class="${state.tab === key ? 'on' : ''}" data-act="tab" data-tab="${key}" ${built ? '' : 'disabled'}>${label}</button>`
       ).join('')}
     </nav>`;
+}
+
+async function buyHonse(id) {
+  state.busy = true;
+  render();
+  const r = await api('buyHonse', { honseId: id });
+  state.busy = false;
+  if (r.me) setMe(r.me);
+  else render();
+  toast(r.ok ? `${r.bought} is yours!` : r.error);
+}
+
+function setMe(me) {
+  state.me = me;
+  cacheMe(state.token, me);
+  render();
 }
 
 function render() {
@@ -213,6 +325,11 @@ app.addEventListener('click', (e) => {
   if (act === 'play') playProfile(token);
   else if (act === 'forget') forgetProfile(token);
   else if (act === 'switch') switchProfile();
+  else if (act === 'tab') {
+    state.tab = el.dataset.tab;
+    render();
+    window.scrollTo(0, 0);
+  } else if (act === 'buyHonse') buyHonse(el.dataset.id);
 });
 
 app.addEventListener('submit', (e) => {

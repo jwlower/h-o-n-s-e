@@ -24,7 +24,7 @@ const MIME = {
 
 // ---------- saving ----------
 
-let db = { players: {} };
+let db = { players: {}, honses: {} };
 
 function loadDb() {
   let text;
@@ -56,10 +56,111 @@ function save() {
   }, 250);
 }
 
-// ---------- players ----------
+// ---------- helpers ----------
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 const newToken = () => crypto.randomBytes(18).toString('hex');
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rand(a, b + 1)); // inclusive
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+// ---------- honses ----------
+
+const STATS = ['fast', 'hit', 'horse', 'pretty', 'winning', 'shoe'];
+const SHOP_HONSES = 5;
+const HONSE_PRICE_MIN = -1;
+const HONSE_PRICE_MAX = 20;
+
+// Body shapes. `weight` is how often each shows up in the shop.
+const SHAPES = [
+  { w: 2, h: 2, label: 'Smol', weight: 3 },
+  { w: 3, h: 2, label: 'Loaf', weight: 4 },
+  { w: 2, h: 3, label: 'Upright Loaf', weight: 3 },
+  { w: 3, h: 3, label: 'Square', weight: 5 },
+  { w: 4, h: 3, label: 'Wide', weight: 4 },
+  { w: 3, h: 4, label: 'Tall', weight: 4 },
+  { w: 4, h: 4, label: 'Chonk', weight: 3 },
+  { w: 1, h: 5, label: 'Noodle', weight: 2 },
+  { w: 5, h: 1, label: 'Long Boi', weight: 2 },
+  { w: 2, h: 5, label: 'Tower', weight: 2 },
+  { w: 5, h: 2, label: 'Bench', weight: 2 },
+  { w: 6, h: 2, label: 'Limo', weight: 1 },
+  { w: 1, h: 3, label: 'Stick', weight: 1 },
+  { w: 5, h: 5, label: 'Absolute Unit', weight: 1 },
+];
+
+const HONSE_COLORS = ['#ff4fa3', '#22d3ee', '#84e11c', '#ff8a1f', '#9b5cff', '#ff3b3b', '#3b6bff', '#ffffff', '#00c48c', '#ffd400'];
+
+const NAME_FIRST = [
+  'Sir', 'Lil', 'Big', 'Captain', 'Doctor', 'Lady', 'Turbo', 'Sad', 'Mega', 'Beefy', 'Professor',
+  'Baron', 'Tiny', 'Old', 'Sweet', 'Grand', 'Moist', 'Saint', 'Agent', 'DJ', 'Count', 'Wet',
+];
+const NAME_LAST = [
+  'Clompers', 'Haybale', 'Hoofington', 'Neighbors', 'Gallop', 'Stompy', 'Boxy', 'Trotsworth',
+  'Squarebutt', 'Honk', 'Mane', 'Carrotface', 'Glue Dodger', 'McHonse', 'Sugarcube', 'Fetlock',
+  'Whinny', 'Saddlebags', 'Bucket', 'Corners', 'Brick', 'Oats', 'Nosebag', 'Stablemate',
+];
+
+function weightedShape() {
+  const total = SHAPES.reduce((s, x) => s + x.weight, 0);
+  let r = Math.random() * total;
+  for (const s of SHAPES) if ((r -= s.weight) < 0) return s;
+  return SHAPES[0];
+}
+
+function honseName() {
+  return `${pick(NAME_FIRST)} ${pick(NAME_LAST)}`;
+}
+
+// A fresh honse for the shop. Not owned by anyone yet.
+function rollHonse() {
+  const shape = weightedShape();
+  const { w, h } = shape;
+  const cells = w * h;
+  const base = {};
+  for (const s of STATS) base[s] = randInt(0, 3);
+
+  // Shape nudges: tall is pretty, long is fast, big hits hard, small is nimble.
+  if (h >= w * 1.5) base.pretty += 2;
+  if (w >= h * 1.5) base.fast += 2;
+  if (cells >= 16) { base.hit += 2; base.horse += 1; }
+  if (cells <= 4) { base.shoe += 1; base.fast += 1; }
+  for (const s of STATS) base[s] = clamp(base[s], 0, 8);
+
+  // Weird shapes are discounted because lots of items won't fit.
+  const weird = w === 1 || h === 1 || Math.max(w, h) / Math.min(w, h) >= 2.5;
+  const statSum = STATS.reduce((sum, s) => sum + base[s], 0);
+  const price = clamp(
+    Math.round(statSum * 0.7 + cells * 0.4 - (weird ? 4 : 0) + rand(-3, 3)),
+    HONSE_PRICE_MIN,
+    HONSE_PRICE_MAX
+  );
+
+  return {
+    id: newId(),
+    name: honseName(),
+    shape: shape.label,
+    w,
+    h,
+    color: pick(HONSE_COLORS),
+    base,
+    items: [],
+    happiness: 0,
+    wins: 0,
+    races: 0,
+    kills: 0,
+    earnings: 0,
+    price,
+  };
+}
+
+function fillHonseShop(p) {
+  if (!Array.isArray(p.shop)) p.shop = [];
+  while (p.shop.length < SHOP_HONSES) p.shop.push(rollHonse());
+}
+
+// ---------- players ----------
 
 function cleanName(raw) {
   return String(raw || '')
@@ -80,12 +181,14 @@ function byToken(token) {
 }
 
 // What the phone is allowed to see about its own player (never the token).
+// Honses live in db.honses; a player keeps a list of their ids.
 function publicMe(p) {
   return {
     id: p.id,
     name: p.name,
     carrots: p.carrots,
-    honses: p.honses,
+    honses: p.honses.map((id) => db.honses[id]).filter(Boolean),
+    shop: p.shop,
     inventory: p.inventory,
     friends: p.friends,
     createdAt: p.createdAt,
@@ -93,15 +196,53 @@ function publicMe(p) {
 }
 
 function makePlayer(name, token, id) {
-  return {
+  const p = {
     id: id || newId(),
     token: token || newToken(),
     name,
     carrots: START_CARROTS,
     honses: [],
+    shop: [],
     inventory: [],
     friends: [],
     createdAt: Date.now(),
+  };
+  fillHonseShop(p);
+  return p;
+}
+
+// Put a honse into a player's stable.
+function giveHonse(p, honse) {
+  honse.ownerId = p.id;
+  honse.ownerName = p.name;
+  honse.status = 'stable';
+  db.honses[honse.id] = honse;
+  if (!p.honses.includes(honse.id)) p.honses.push(honse.id);
+}
+
+// Sanity-check a honse that came from a phone's cached copy.
+function honseFromBackup(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') return null;
+  const w = clamp(Math.round(raw.w) || 1, 1, 8);
+  const h = clamp(Math.round(raw.h) || 1, 1, 8);
+  const base = {};
+  for (const s of STATS) base[s] = clamp(Math.round(raw.base && raw.base[s]) || 0, 0, 20);
+  const num = (v) => (Number.isFinite(v) ? Math.round(v) : 0);
+  return {
+    id: raw.id,
+    name: cleanName(raw.name) || honseName(),
+    shape: cleanName(raw.shape) || `${w}x${h}`,
+    w,
+    h,
+    color: /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color : pick(HONSE_COLORS),
+    base,
+    items: Array.isArray(raw.items) ? raw.items : [],
+    happiness: clamp(num(raw.happiness), 0, 100),
+    wins: num(raw.wins),
+    races: num(raw.races),
+    kills: num(raw.kills),
+    earnings: num(raw.earnings),
+    price: num(raw.price),
   };
 }
 
@@ -124,7 +265,13 @@ const actions = {
   // rebuild it from the copy the phone cached.
   login(body) {
     const p = byToken(body.token);
-    if (p) return { me: publicMe(p) };
+    if (p) {
+      if (!Array.isArray(p.shop) || !p.shop.length) {
+        fillHonseShop(p); // profiles made before the store existed
+        save();
+      }
+      return { me: publicMe(p) };
+    }
 
     const b = body.backup;
     if (!body.token || !b || typeof b !== 'object') return { error: 'Profile not found', gone: true };
@@ -134,7 +281,13 @@ const actions = {
     const id = typeof b.id === 'string' && !db.players[b.id] ? b.id : undefined;
     const r = makePlayer(name, String(body.token), id);
     if (Number.isFinite(b.carrots)) r.carrots = Math.round(b.carrots);
-    if (Array.isArray(b.honses)) r.honses = b.honses;
+    if (Array.isArray(b.honses)) {
+      for (const raw of b.honses) {
+        const honse = honseFromBackup(raw);
+        // Skip a honse that already lives in someone else's stable.
+        if (honse && !db.honses[honse.id]) giveHonse(r, honse);
+      }
+    }
     if (Array.isArray(b.inventory)) r.inventory = b.inventory;
     if (Array.isArray(b.friends)) r.friends = b.friends.map(cleanName).filter(Boolean);
     if (Number.isFinite(b.createdAt)) r.createdAt = b.createdAt;
@@ -142,6 +295,25 @@ const actions = {
     save();
     console.log(`Restored profile from phone cache: ${r.name}`);
     return { me: publicMe(r), restored: true };
+  },
+
+  // { token, honseId } -> buy a honse from your shop.
+  // A negative price pays you carrots for taking it.
+  buyHonse(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const i = (p.shop || []).findIndex((x) => x.id === body.honseId);
+    if (i < 0) return { error: 'That honse is not for sale anymore' };
+    const honse = p.shop[i];
+    if (honse.price > 0 && p.carrots < honse.price) {
+      return { error: `Not enough carrots: ${honse.name} costs ${honse.price}` };
+    }
+    p.shop.splice(i, 1);
+    p.carrots -= honse.price;
+    giveHonse(p, honse);
+    save();
+    console.log(`${p.name} bought ${honse.name} for ${honse.price}`);
+    return { me: publicMe(p), bought: honse.name };
   },
 };
 
