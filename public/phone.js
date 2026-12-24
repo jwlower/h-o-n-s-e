@@ -10,6 +10,9 @@ const state = {
   token: null,
   me: null,
   tab: 'stable',
+  stableMode: 'honses', // 'honses' or 'items'
+  sel: {}, // selected entry per strip
+  page: {}, // page number per strip
   busy: false,
 };
 
@@ -120,12 +123,23 @@ function forgetProfile(token) {
 }
 
 // ---------- views ----------
+// Rule: every screen fits on one phone screen. No scrolling. Long lists
+// become a strip of thumbnails (paged) with one detail panel below.
+
+const ITEMS = window.HONSE_ITEMS;
+const PAGE_SIZE = 5;
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 function carrots(n) {
   return `<span class="carrots${n < 0 ? ' neg' : ''}">${n}</span>`;
+}
+
+function priceTag(price) {
+  if (price < 0) return `<span class="price neg">Pays you ${-price}</span>`;
+  if (price === 0) return `<span class="price">Free</span>`;
+  return `<span class="price">${price}</span>`;
 }
 
 function titleHtml() {
@@ -158,35 +172,38 @@ function pickView() {
        </form>`;
 
   return `
-    ${titleHtml()}
-    ${state.profiles.length ? `<section class="box"><h2>Play as</h2>${slots}</section>` : ''}
-    <section class="box">
-      <h2>New profile</h2>
-      ${form}
-    </section>`;
+    <div class="pick">
+      ${titleHtml()}
+      ${state.profiles.length ? `<section class="box"><h2>Play as</h2>${slots}</section>` : ''}
+      <section class="box">
+        <h2>New profile</h2>
+        ${form}
+      </section>
+    </div>`;
 }
 
 // [key, label, built yet]
 const TABS = [
   ['stable', 'Stable', true],
-  ['store', 'Store', true],
+  ['honses', 'Honses', true],
+  ['items', 'Items', true],
   ['race', 'Race', false],
   ['deals', 'Deals', false],
   ['board', 'Board', false],
 ];
 
 const STATS = [
-  ['fast', 'Fast', 'top speed'],
-  ['hit', 'Hit', 'bump damage'],
-  ['horse', 'Horse', 'multiplies item bonuses'],
-  ['pretty', 'Pretty', 'chance for item effects'],
-  ['winning', 'Winning', 'multiplies carrots earned'],
-  ['shoe', 'Shoe', 'recovery and toughness'],
+  ['fast', 'Fast'],
+  ['hit', 'Hit'],
+  ['horse', 'Horse'],
+  ['pretty', 'Pretty'],
+  ['winning', 'Winning'],
+  ['shoe', 'Shoe'],
 ];
 
 // A honse drawn as its slot grid with a big H on top.
 function honseArt(h, maxPx = 96) {
-  const cell = Math.max(10, Math.min(26, Math.floor(maxPx / Math.max(h.w, h.h))));
+  const cell = Math.max(4, Math.min(26, Math.floor(maxPx / Math.max(h.w, h.h))));
   const slots = '<i></i>'.repeat(h.w * h.h);
   return `
     <div class="honse" style="--c:${esc(h.color)};--cell:${cell}px;--w:${h.w};--h:${h.h}">
@@ -195,105 +212,227 @@ function honseArt(h, maxPx = 96) {
     </div>`;
 }
 
+// An item drawn as its slot shape.
+function itemArt(key, cell = 18) {
+  const item = ITEMS[key];
+  const w = Math.max(...item.cells.map((c) => c[0])) + 1;
+  const h = Math.max(...item.cells.map((c) => c[1])) + 1;
+  const cells = item.cells
+    .map(([x, y]) => `<i style="grid-column:${x + 1};grid-row:${y + 1}"></i>`)
+    .join('');
+  return `<div class="item-art" style="--c:${esc(item.color)};--cell:${cell}px;--w:${w};--h:${h}">${cells}</div>`;
+}
+
 function statBars(base) {
   return `<div class="stats">${STATS.map(
     ([key, label]) => `
       <div class="stat">
         <span class="label">${label}</span>
-        <span class="bar">${'<i></i>'.repeat(base[key])}</span>
+        <span class="bar">${'<i></i>'.repeat(Math.max(0, base[key]))}</span>
         <span class="num">${base[key]}</span>
       </div>`
   ).join('')}</div>`;
 }
 
-function stableView() {
-  const me = state.me;
-  if (!me.honses.length) {
-    return `
-      <section class="box">
-        <h2>Stable</h2>
-        <div class="empty-honse">H</div>
-        <p>No honses yet. Your first honse has to be bought.</p>
-        <button class="pink wide" data-act="tab" data-tab="store">Go to the store</button>
-      </section>`;
-  }
-  const cards = me.honses
-    .map(
-      (h) => `
-      <div class="card">
-        <div class="art">${honseArt(h)}</div>
-        <div class="info">
-          <div class="name">${esc(h.name)}</div>
-          <div class="muted">${esc(h.shape)} ${h.w}x${h.h}, ${h.w * h.h} slots</div>
-          ${statBars(h.base)}
-        </div>
-      </div>`
-    )
-    .join('');
-  return `<section class="box"><h2>Stable (${me.honses.length})</h2>${cards}</section>`;
-}
-
-function priceTag(price) {
-  if (price < 0) return `<span class="price neg">Pays you ${-price}</span>`;
-  if (price === 0) return `<span class="price">Free</span>`;
-  return `<span class="price">${price}</span>`;
-}
-
-function storeView() {
-  const me = state.me;
-  const cards = (me.shop || [])
-    .map((h) => {
-      const short = h.price > 0 && me.carrots < h.price;
-      return `
-      <div class="card">
-        <div class="art">${honseArt(h)}</div>
-        <div class="info">
-          <div class="name">${esc(h.name)}</div>
-          <div class="muted">${esc(h.shape)} ${h.w}x${h.h}, ${h.w * h.h} slots</div>
-          ${statBars(h.base)}
-          <div class="buyrow">
-            ${priceTag(h.price)}
-            <button class="lime small" data-act="buyHonse" data-id="${esc(h.id)}" ${short || state.busy ? 'disabled' : ''}>
-              ${short ? 'Too pricey' : 'Buy'}
-            </button>
-          </div>
-        </div>
-      </div>`;
+function statChips(stats) {
+  return STATS.filter(([key]) => stats[key])
+    .map(([key, label]) => {
+      const v = stats[key];
+      return `<span class="chip ${v < 0 ? 'bad' : ''}">${v > 0 ? '+' : ''}${v} ${label}</span>`;
     })
     .join('');
+}
 
+// Item thumbnails: small items get bigger cells so they stay visible.
+function itemThumb(key) {
+  const c = ITEMS[key].cells;
+  const size = Math.max(...c.map((p) => Math.max(p[0], p[1]))) + 1;
+  return itemArt(key, Math.min(16, Math.floor(40 / size)));
+}
+
+// A strip of thumbnails with paging arrows when there are more than fit.
+// entries: [{ id, thumb, badge }]
+function strip(group, entries, selId) {
+  const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+  const page = Math.min(state.page[group] || 0, pages - 1);
+  const shown = entries.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+  const arrow = (dir, enabled) =>
+    pages > 1
+      ? `<button class="arrow" data-act="page" data-group="${group}" data-dir="${dir}" ${enabled ? '' : 'disabled'}>${dir < 0 ? '&lt;' : '&gt;'}</button>`
+      : '';
   return `
-    <section class="box">
-      <h2>Honses for sale</h2>
-      <p class="muted">A new batch arrives after every race.</p>
-      ${cards || '<p>Sold out. More after the next race.</p>'}
-      <details class="legend">
-        <summary>What do the stats do?</summary>
-        ${STATS.map(([, label, what]) => `<div><b>${label}</b>: ${what}</div>`).join('')}
-      </details>
-    </section>
-    <section class="box">
-      <h2>Items</h2>
-      <p class="muted">The item shop opens in step 3.</p>
+    <div class="strip">
+      ${arrow(-1, page > 0)}
+      ${shown
+        .map(
+          (e) => `
+          <button class="thumb ${e.id === selId ? 'on' : ''}" data-act="sel" data-group="${group}" data-id="${esc(e.id)}">
+            ${e.thumb}${e.badge ? `<span class="badge">${e.badge}</span>` : ''}
+          </button>`
+        )
+        .join('')}
+      ${arrow(1, page < pages - 1)}
+    </div>
+    ${pages > 1 ? `<div class="pageno">${page + 1} / ${pages}</div>` : ''}`;
+}
+
+// Which entry is selected in a group, falling back to the first one.
+function selected(group, ids) {
+  if (!ids.includes(state.sel[group])) state.sel[group] = ids[0];
+  return state.sel[group];
+}
+
+function honseDetail(h, buy) {
+  const short = buy && h.price > 0 && state.me.carrots < h.price;
+  return `
+    <div class="detail">
+      <div class="detail-top">
+        <div class="detail-art">${honseArt(h, 104)}</div>
+        <div class="detail-info">
+          <div class="name">${esc(h.name)}</div>
+          <div class="muted">${esc(h.shape)} ${h.w}x${h.h}, ${h.w * h.h} slots</div>
+          ${
+            buy
+              ? `<div class="buyrow">${priceTag(h.price)}
+                 <button class="lime" data-act="buyHonse" data-id="${esc(h.id)}" ${short || state.busy ? 'disabled' : ''}>${short ? 'Too pricey' : 'Buy'}</button></div>`
+              : ''
+          }
+        </div>
+      </div>
+      ${statBars(h.base)}
+    </div>`;
+}
+
+function itemDetail(key, buyEntry, count) {
+  const item = ITEMS[key];
+  const short = buyEntry && item.price > 0 && state.me.carrots < item.price;
+  return `
+    <div class="detail">
+      <div class="detail-top">
+        <div class="detail-art item">${itemArt(key, 24)}</div>
+        <div class="detail-info">
+          <div class="name">${esc(item.name)}${count > 1 ? ` <span class="muted">x${count}</span>` : ''}</div>
+          <div class="chips">${statChips(item.stats)}</div>
+          ${item.effect ? `<div class="effect">${esc(item.effect)}</div>` : ''}
+          ${
+            buyEntry
+              ? `<div class="buyrow">${priceTag(item.price)}
+                 <button class="lime" data-act="buyItem" data-id="${esc(buyEntry.id)}" ${short || state.busy ? 'disabled' : ''}>${short ? 'Too pricey' : 'Buy'}</button></div>`
+              : ''
+          }
+        </div>
+      </div>
+    </div>`;
+}
+
+function empty(msg, button) {
+  return `<div class="empty"><div class="empty-honse">H</div><p>${msg}</p>${button || ''}</div>`;
+}
+
+// ----- Stable: your honses, or your items -----
+
+function stableView() {
+  const me = state.me;
+  const mode = state.stableMode;
+  const toggle = `
+    <div class="seg">
+      <button class="${mode === 'honses' ? 'on' : ''}" data-act="mode" data-mode="honses">Honses (${me.honses.length})</button>
+      <button class="${mode === 'items' ? 'on' : ''}" data-act="mode" data-mode="items">Items (${me.inventory.length})</button>
+    </div>`;
+
+  let body;
+  if (mode === 'honses') {
+    if (!me.honses.length) {
+      body = empty('No honses yet. Your first honse has to be bought.', `<button class="pink" data-act="tab" data-tab="honses">Buy a honse</button>`);
+    } else {
+      const sel = selected('stable', me.honses.map((h) => h.id));
+      body =
+        strip('stable', me.honses.map((h) => ({ id: h.id, thumb: honseArt(h, 30) })), sel) +
+        honseDetail(me.honses.find((h) => h.id === sel), false);
+    }
+  } else {
+    const counts = {};
+    for (const key of me.inventory) if (ITEMS[key]) counts[key] = (counts[key] || 0) + 1;
+    const keys = Object.keys(counts);
+    if (!keys.length) {
+      body = empty('No items yet.', `<button class="pink" data-act="tab" data-tab="items">Buy items</button>`);
+    } else {
+      const sel = selected('inv', keys);
+      body =
+        strip('inv', keys.map((k) => ({ id: k, thumb: itemThumb(k), badge: counts[k] > 1 ? `x${counts[k]}` : '' })), sel) +
+        itemDetail(sel, null, counts[sel]) +
+        `<p class="hint">Fitting items into honses comes in step 4.</p>`;
+    }
+  }
+  return `<section class="panel">${toggle}${body}</section>`;
+}
+
+// ----- Honse store -----
+
+function honseStoreView() {
+  const shop = state.me.shop || [];
+  let body;
+  if (!shop.length) body = empty('Sold out. A new batch arrives after the next race.');
+  else {
+    const sel = selected('shop', shop.map((h) => h.id));
+    body =
+      strip('shop', shop.map((h) => ({ id: h.id, thumb: honseArt(h, 30) })), sel) +
+      honseDetail(shop.find((h) => h.id === sel), true);
+  }
+  return `
+    <section class="panel">
+      <div class="panel-head"><h2>Honses for sale</h2><span class="muted">New every race</span></div>
+      ${body}
+    </section>`;
+}
+
+// ----- Item store -----
+
+function itemStoreView() {
+  const me = state.me;
+  const shop = (me.itemShop || []).filter((e) => ITEMS[e.key]);
+  let body;
+  if (!shop.length) body = empty('Sold out. Reshuffle or wait for the next race.');
+  else {
+    const sel = selected('itemShop', shop.map((e) => e.id));
+    const entry = shop.find((e) => e.id === sel);
+    body =
+      strip('itemShop', shop.map((e) => ({ id: e.id, thumb: itemThumb(e.key) })), sel) +
+      itemDetail(entry.key, entry);
+  }
+  const cost = me.reshuffleCost;
+  return `
+    <section class="panel">
+      <div class="panel-head"><h2>Items for sale</h2><span class="muted">Yours only</span></div>
+      ${body}
+      <div class="panel-foot">
+        <button class="pink wide" data-act="reshuffle" ${me.carrots < cost || state.busy ? 'disabled' : ''}>
+          Reshuffle for ${cost} carrot${cost === 1 ? '' : 's'}
+        </button>
+        <p class="hint">Costs 1, 1, 2, 3, 5, 8... Resets every race.</p>
+      </div>
     </section>`;
 }
 
 function homeView() {
   const me = state.me;
-  const body = state.tab === 'store' ? storeView() : stableView();
+  const views = { stable: stableView, honses: honseStoreView, items: itemStoreView };
+  const body = (views[state.tab] || stableView)();
   return `
-    <header class="topbar">
-      <div class="who">${esc(me.name)}</div>
-      ${carrots(me.carrots)}
-      <button class="ghost small" data-act="switch">Switch</button>
-    </header>
-    ${body}
-    <nav class="tabs">
-      ${TABS.map(
-        ([key, label, built]) =>
-          `<button class="${state.tab === key ? 'on' : ''}" data-act="tab" data-tab="${key}" ${built ? '' : 'disabled'}>${label}</button>`
-      ).join('')}
-    </nav>`;
+    <div class="screen">
+      <header class="topbar">
+        <div class="who">${esc(me.name)}</div>
+        ${carrots(me.carrots)}
+        <button class="ghost small" data-act="switch">Switch</button>
+      </header>
+      ${body}
+      <nav class="tabs">
+        ${TABS.map(
+          ([key, label, built]) =>
+            `<button class="${state.tab === key ? 'on' : ''}" data-act="tab" data-tab="${key}" ${built ? '' : 'disabled'}>${label}</button>`
+        ).join('')}
+      </nav>
+    </div>`;
 }
 
 async function buyHonse(id) {
@@ -304,6 +443,27 @@ async function buyHonse(id) {
   if (r.me) setMe(r.me);
   else render();
   toast(r.ok ? `${r.bought} is yours!` : r.error);
+}
+
+async function buyItem(id) {
+  state.busy = true;
+  render();
+  const r = await api('buyItem', { shopId: id });
+  state.busy = false;
+  if (r.me) setMe(r.me);
+  else render();
+  toast(r.ok ? `Got ${r.bought}` : r.error);
+}
+
+async function reshuffle() {
+  state.busy = true;
+  render();
+  const r = await api('reshuffleItems');
+  state.busy = false;
+  state.page.itemShop = 0;
+  if (r.me) setMe(r.me);
+  else render();
+  toast(r.ok ? `Reshuffled for ${r.paid}` : r.error);
 }
 
 function setMe(me) {
@@ -321,15 +481,27 @@ function render() {
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
-  const { act, token } = el.dataset;
-  if (act === 'play') playProfile(token);
-  else if (act === 'forget') forgetProfile(token);
-  else if (act === 'switch') switchProfile();
-  else if (act === 'tab') {
-    state.tab = el.dataset.tab;
-    render();
-    window.scrollTo(0, 0);
-  } else if (act === 'buyHonse') buyHonse(el.dataset.id);
+  const d = el.dataset;
+  switch (d.act) {
+    case 'play': return playProfile(d.token);
+    case 'forget': return forgetProfile(d.token);
+    case 'switch': return switchProfile();
+    case 'tab':
+      state.tab = d.tab;
+      return render();
+    case 'mode':
+      state.stableMode = d.mode;
+      return render();
+    case 'sel':
+      state.sel[d.group] = d.id;
+      return render();
+    case 'page':
+      state.page[d.group] = Math.max(0, (state.page[d.group] || 0) + Number(d.dir));
+      return render();
+    case 'buyHonse': return buyHonse(d.id);
+    case 'buyItem': return buyItem(d.id);
+    case 'reshuffle': return reshuffle();
+  }
 });
 
 app.addEventListener('submit', (e) => {

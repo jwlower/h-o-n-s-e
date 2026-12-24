@@ -192,12 +192,13 @@ A starting set of nonsense. More get added as items need them.
 ## 10. Phone screens
 
 1. **Start**: H O N S E title with floating H squares. Pick a cached profile (up to 3) or make a new one.
-2. **Stable**: your honses, friend wall, tap a honse to open it.
+2. **Stable**: your honses and your items (toggle), friend wall, tap a honse to open it.
 3. **Honse page**: item grid editor, stats breakdown, pet zone (combos happen here), rename.
-4. **Store**: 5 honses for sale, your 4 items for sale, reshuffle button with its current cost, sell items to the AI buyer.
-5. **Race**: countdown timer, enter or pull out up to 2 honses, place bets, see sponsor goals, last results.
-6. **Deals**: trade honses and items, gift carrots, glue factory, auction house.
-7. **Board**: leaderboard and history.
+4. **Honse store**: 5 honses for sale.
+5. **Item store**: your 4 items for sale, reshuffle button with its current cost, sell items to the AI buyer.
+6. **Race**: countdown timer, enter or pull out up to 2 honses, place bets, see sponsor goals, last results.
+7. **Deals**: trade honses and items, gift carrots, glue factory, auction house.
+8. **Board**: leaderboard and history.
 
 ## 11. Deals
 
@@ -218,7 +219,12 @@ A starting set of nonsense. More get added as items need them.
 - Title animation: floating squares and rectangles with H's in mixed fonts and cases.
 - Phone layout first, big tap targets.
 
-## 14. Out of scope
+## 14. Design rules
+
+- **No scrolling, ever.** Every phone screen fits on one mobile screen. Long lists become a strip of thumbnails with a detail panel. The honse store and item store are separate screens.
+- **Let players discover things.** The game never explains what the stats do. Combos are not listed. The less that is known, the better. The stats table above is for building the game, not for players.
+
+## 15. Out of scope
 
 - Genetics, breeding, or honse aging.
 - Accounts, passwords, or security. Anyone on the Wi-Fi can open the big screen page.
@@ -227,7 +233,7 @@ A starting set of nonsense. More get added as items need them.
 - Real email sending. The game opens the phone's own email app.
 - Item art. Items are coloured slot shapes with a short label.
 
-## 15. Build plan
+## 16. Build plan
 
 | Step | What | Estimate |
 |---|---|---|
@@ -243,7 +249,7 @@ A starting set of nonsense. More get added as items need them.
 
 Total: about 19 to 23 hours. Step 5 is the biggest single risk: 149 items is a lot of data to balance. Steps 1 to 4 with about 20 items give a playable game first, and the rest of the items get filled in after.
 
-## 16. Open questions
+## 17. Open questions
 
 None right now. Item stats, combo recipes and status effect numbers get drafted during the build for review.
 

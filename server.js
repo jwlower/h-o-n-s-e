@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { HONSE_ITEMS: ITEMS } = require('./public/items.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -160,6 +161,34 @@ function fillHonseShop(p) {
   while (p.shop.length < SHOP_HONSES) p.shop.push(rollHonse());
 }
 
+// ---------- items ----------
+
+const SHOP_ITEMS = 4;
+
+function rollItemKey() {
+  const keys = Object.keys(ITEMS);
+  const total = keys.reduce((s, k) => s + ITEMS[k].weight, 0);
+  let r = Math.random() * total;
+  for (const k of keys) if ((r -= ITEMS[k].weight) < 0) return k;
+  return keys[0];
+}
+
+// Each player has their own 4-item shop. Entries get an id so two of the
+// same item can sit in the shop at once.
+function rollItemShop(p) {
+  p.itemShop = [];
+  for (let i = 0; i < SHOP_ITEMS; i++) p.itemShop.push({ id: newId(), key: rollItemKey() });
+}
+
+// Reshuffle cost follows Fibonacci: 1, 1, 2, 3, 5, 8, ... Resets after each race.
+function fib(n) {
+  let a = 1, b = 1;
+  for (let i = 0; i < n; i++) [a, b] = [b, a + b];
+  return a;
+}
+
+const reshuffleCost = (p) => fib(p.reshuffles || 0);
+
 // ---------- players ----------
 
 function cleanName(raw) {
@@ -189,6 +218,8 @@ function publicMe(p) {
     carrots: p.carrots,
     honses: p.honses.map((id) => db.honses[id]).filter(Boolean),
     shop: p.shop,
+    itemShop: p.itemShop,
+    reshuffleCost: reshuffleCost(p),
     inventory: p.inventory,
     friends: p.friends,
     createdAt: p.createdAt,
@@ -203,11 +234,14 @@ function makePlayer(name, token, id) {
     carrots: START_CARROTS,
     honses: [],
     shop: [],
-    inventory: [],
+    itemShop: [],
+    reshuffles: 0,
+    inventory: [], // item keys
     friends: [],
     createdAt: Date.now(),
   };
   fillHonseShop(p);
+  rollItemShop(p);
   return p;
 }
 
@@ -266,8 +300,14 @@ const actions = {
   login(body) {
     const p = byToken(body.token);
     if (p) {
-      if (!Array.isArray(p.shop) || !p.shop.length) {
-        fillHonseShop(p); // profiles made before the store existed
+      // Profiles made before the stores existed.
+      if (!Array.isArray(p.shop)) {
+        fillHonseShop(p);
+        save();
+      }
+      if (!Array.isArray(p.itemShop)) {
+        rollItemShop(p);
+        p.reshuffles = 0;
         save();
       }
       return { me: publicMe(p) };
@@ -288,7 +328,7 @@ const actions = {
         if (honse && !db.honses[honse.id]) giveHonse(r, honse);
       }
     }
-    if (Array.isArray(b.inventory)) r.inventory = b.inventory;
+    if (Array.isArray(b.inventory)) r.inventory = b.inventory.filter((k) => typeof k === 'string' && ITEMS[k]);
     if (Array.isArray(b.friends)) r.friends = b.friends.map(cleanName).filter(Boolean);
     if (Number.isFinite(b.createdAt)) r.createdAt = b.createdAt;
     db.players[r.id] = r;
@@ -314,6 +354,37 @@ const actions = {
     save();
     console.log(`${p.name} bought ${honse.name} for ${honse.price}`);
     return { me: publicMe(p), bought: honse.name };
+  },
+
+  // { token, shopId } -> buy an item from your item shop into your inventory.
+  buyItem(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const i = (p.itemShop || []).findIndex((x) => x.id === body.shopId);
+    if (i < 0) return { error: 'That item is not for sale anymore' };
+    const item = ITEMS[p.itemShop[i].key];
+    if (item.price > 0 && p.carrots < item.price) {
+      return { error: `Not enough carrots: ${item.name} costs ${item.price}` };
+    }
+    p.carrots -= item.price;
+    p.inventory.push(p.itemShop[i].key);
+    p.itemShop.splice(i, 1);
+    save();
+    console.log(`${p.name} bought ${item.name} for ${item.price}`);
+    return { me: publicMe(p), bought: item.name };
+  },
+
+  // { token } -> pay the Fibonacci cost for 4 fresh items.
+  reshuffleItems(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const cost = reshuffleCost(p);
+    if (p.carrots < cost) return { error: `Reshuffling costs ${cost} carrots` };
+    p.carrots -= cost;
+    p.reshuffles = (p.reshuffles || 0) + 1;
+    rollItemShop(p);
+    save();
+    return { me: publicMe(p), paid: cost };
   },
 };
 
