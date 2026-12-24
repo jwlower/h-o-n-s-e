@@ -1,0 +1,9 @@
+{
+  "name": "honse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "H O N S E: a party game of square honses",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

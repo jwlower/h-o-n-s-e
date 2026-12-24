@@ -1,0 +1,10 @@
+Opens to: H O N S E
+
+animations: floating squares with H's in them in different simple capitalization, lower case, and fonts. rectangles of various size. Each has a 4x4 pixel square that is a "slot". each slot has a cost to it. smaller horses are cheaper but can't fit as much. weird sized horses are cheaper too. more square can fit more things sometimes. but some things need tall or wide horses. 
+
+Items are fit into horses. Stats are : Fast, hit, horse, pretty, winning, shoe
+fast is speed, hit is damamge, horse is effective multiplier on items, pretty is proc chance of swecondary effects, winning is prize money multiplier for winning race or other money things from items, shoe is ability to recover from hit (acceleration)
+
+items: shapes that fit into horses, cost carrots to buy. win carrots by finishing a race or from eliminating horses or selling horses
+
+game menues: start menu, stable, honse store, race track, glue factory, honse auctionhouse (lets you delete a horse into a file you can then email to your friends, actually brings up your email app to email your honse to your friend and ask them to send you carrots. If they actually send you carrots their profile name gets added to your friend wall (in your stable, squares with their name in comic sans that fits kinda in the square)
