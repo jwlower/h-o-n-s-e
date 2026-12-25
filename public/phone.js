@@ -15,6 +15,9 @@ const state = {
   page: {}, // page number per strip
   editing: null, // id of the honse open in the item editor
   petting: null, // id of the honse open in the pet zone
+  raceMode: 'enter', // 'enter' or 'bet'
+  betCall: 'win',
+  betAmount: 1,
   editItem: null, // item key picked in the editor
   rot: 0, // rotation of the picked item, quarter turns
   busy: false,
@@ -241,7 +244,7 @@ function honseArt(h, maxPx = 96) {
     .map((i) => (i < 0 ? '<i></i>' : `<i class="full" style="background:${esc(ITEMS[h.items[i].key].color)}"></i>`))
     .join('');
   return `
-    <div class="honse" style="--c:${esc(h.color)};--cell:${cell}px;--w:${h.w};--h:${h.h}">
+    <div class="honse ${h.crazy ? 'crazy' : ''}" style="--c:${esc(h.color)};--c2:${esc(h.color2 || h.color)};--cell:${cell}px;--w:${h.w};--h:${h.h}">
       <div class="body">${slots}<b>H</b></div>
       <div class="legs"><span></span><span></span></div>
     </div>`;
@@ -341,7 +344,8 @@ function honseDetail(h, buy) {
 
 function itemDetail(key, buyEntry, count) {
   const item = ITEMS[key];
-  const short = buyEntry && item.price > 0 && state.me.carrots < item.price;
+  const price = buyEntry && Number.isFinite(buyEntry.price) ? buyEntry.price : item.price;
+  const short = buyEntry && price > 0 && state.me.carrots < price;
   return `
     <div class="detail">
       <div class="detail-top">
@@ -352,7 +356,7 @@ function itemDetail(key, buyEntry, count) {
           ${item.effect ? `<div class="effect">${esc(item.effect)}</div>` : ''}
           ${
             buyEntry
-              ? `<div class="buyrow">${priceTag(item.price)}
+              ? `<div class="buyrow">${priceTag(price)}
                  <button class="lime" data-act="buyItem" data-id="${esc(buyEntry.id)}" ${short || state.busy ? 'disabled' : ''}>${short ? 'Too pricey' : 'Buy'}</button></div>`
               : ''
           }
@@ -677,11 +681,11 @@ function nextInMs() {
 function raceStatus() {
   const w = state.world;
   if (!w) return 'Connecting...';
-  if (w.phase === 'racing') return 'RACING! Watch the big screen';
-  if (w.phase === 'results') return 'Results on the big screen';
+  if (w.phase === 'racing') return `Race ${w.raceNo}: watch the big screen!`;
+  if (w.phase === 'results') return `Race ${w.raceNo}: results on the big screen`;
   const left = nextInMs();
-  if (left != null) return `Next race in <span data-countdown>${clock(left)}</span>`;
-  return 'Waiting for the host to start';
+  if (left != null) return `Race ${w.raceNo} in <span data-countdown>${clock(left)}</span>`;
+  return `Race ${w.raceNo}: waiting for the host`;
 }
 
 function raceView() {
@@ -702,15 +706,28 @@ function raceView() {
         .join('')
     : '';
 
-  // How your honses did last race.
+  // How you did last race.
   let last = '';
   if (w && w.results && w.phase === 'lobby') {
     const placed = w.results.filter((r) => me.honses.some((h) => h.id === r.id));
-    if (placed.length) last = `<p class="hint">Last race: ${placed.map((r) => `${esc(r.name)} #${r.place}`).join(', ')}</p>`;
+    const pay = w.payouts && w.payouts[me.id];
+    const parts = [];
+    if (placed.length) parts.push(placed.map((r) => `${esc(r.name)} #${r.place}`).join(', '));
+    if (pay) parts.push(`${pay.total >= 0 ? '+' : ''}${pay.total} carrots`);
+    if (parts.length) last = `<p class="hint">Last race: ${parts.join('. ')}</p>`;
   }
 
+  const bets = me.bets || [];
+  const toggle = `
+    <div class="seg">
+      <button class="${state.raceMode === 'enter' ? 'on' : ''}" data-act="raceMode" data-mode="enter">Enter</button>
+      <button class="${state.raceMode === 'bet' ? 'on' : ''}" data-act="raceMode" data-mode="bet">Bet${bets.length ? ` (${bets.length})` : ''}</button>
+    </div>`;
+
   let body;
-  if (!me.honses.length) {
+  if (state.raceMode === 'bet') {
+    body = betView(open);
+  } else if (!me.honses.length) {
     body = empty('You need a honse to race.', `<button class="pink" data-act="tab" data-tab="honses">Buy a honse</button>`);
   } else {
     const sel = selected('race', me.honses.map((h) => h.id));
@@ -733,12 +750,64 @@ function raceView() {
 
   return `
     <section class="panel">
-      <div class="panel-head"><h2>Race ${w ? w.raceNo : ''}</h2></div>
       <div class="race-status">${raceStatus()}</div>
-      <div class="sponsors"><div class="mini-title">Sponsors</div>${sponsors}</div>
+      ${toggle}
+      ${state.raceMode === 'enter' ? `<div class="sponsors"><div class="mini-title">Sponsors</div>${sponsors}</div>` : ''}
       ${body}
       ${last}
     </section>`;
+}
+
+// Bet on any honse in the next race, yours, other players' or AI.
+function betView(open) {
+  const w = state.world;
+  const field = (w && w.field) || [];
+  if (!open || !field.length) return empty('Bets open again after this race.');
+  const bets = state.me.bets || [];
+  const betOn = (id) => bets.find((b) => b.honseId === id);
+  const sel = selected('bet', field.map((f) => f.id));
+  const f = field.find((x) => x.id === sel);
+  const mine = betOn(f.id);
+  const badge = (b) => (b ? `${b.call === 'win' ? 'W' : 'L'}${b.amount > 0 ? '+' : ''}${b.amount}` : '');
+  const max = w.betMax || 5;
+  const odds = state.betCall === 'win' ? f.odds.win : f.odds.lose;
+  const amt = state.betAmount;
+  const right = Math.round(amt * odds);
+  return `
+    ${strip('bet', field.map((x) => ({ id: x.id, thumb: honseArt(x, 30), badge: badge(betOn(x.id)) })), sel)}
+    <div class="bet-card">
+      <div class="bet-head">
+        <div class="enter-art">${honseArt(f, 36)}</div>
+        <div class="detail-info"><div class="name">${esc(f.name)}</div>
+          <div class="muted">${f.ai ? 'AI' : esc(f.owner)}. Win x${f.odds.win}, lose x${f.odds.lose}</div></div>
+      </div>
+      <div class="bet-row">
+        <div class="seg small-seg">
+          <button class="${state.betCall === 'win' ? 'on' : ''}" data-act="betCall" data-call="win">To win</button>
+          <button class="${state.betCall === 'lose' ? 'on' : ''}" data-act="betCall" data-call="lose">To lose</button>
+        </div>
+        <div class="stepper">
+          <button data-act="betAmt" data-dir="-1" ${amt <= -max ? 'disabled' : ''}>-</button>
+          <b>${amt > 0 ? '+' : ''}${amt}</b>
+          <button data-act="betAmt" data-dir="1" ${amt >= max ? 'disabled' : ''}>+</button>
+        </div>
+      </div>
+      <div class="muted bet-math">Right: ${right >= 0 ? '+' : ''}${right}. Wrong: ${-right >= 0 ? '+' : ''}${-right}</div>
+      <div class="buyrow">
+        ${mine ? `<button class="ghost small" data-act="bet" data-id="${esc(f.id)}" data-clear="1">Cancel bet</button>` : '<span></span>'}
+        <button class="lime" data-act="bet" data-id="${esc(f.id)}" ${amt === 0 || state.busy ? 'disabled' : ''}>${mine ? 'Change bet' : 'Place bet'}</button>
+      </div>
+    </div>`;
+}
+
+async function placeBet(id, clear) {
+  state.busy = true;
+  const r = await api('bet', { honseId: id, call: state.betCall, amount: clear ? 0 : state.betAmount });
+  state.busy = false;
+  if (r.me) {
+    setMe(r.me);
+    toast(clear ? 'Bet cancelled' : 'Bet placed');
+  } else toast(r.error);
 }
 
 async function enterRace(id, enterIt) {
@@ -814,6 +883,18 @@ app.addEventListener('click', (e) => {
     case 'buyHonse': return buyHonse(d.id);
     case 'buyItem': return buyItem(d.id);
     case 'reshuffle': return reshuffle();
+    case 'raceMode':
+      state.raceMode = d.mode;
+      return render();
+    case 'betCall':
+      state.betCall = d.call;
+      return render();
+    case 'betAmt':
+      state.betAmount = Math.max(-5, Math.min(5, state.betAmount + Number(d.dir)));
+      return render();
+    case 'bet':
+      if (state.busy) return;
+      return placeBet(d.id, d.clear === '1');
     case 'enter': return enterRace(d.id, true);
     case 'leave': return enterRace(d.id, false);
   }

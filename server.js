@@ -19,7 +19,7 @@ let mdnsUp = false;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 // HONSE_DATA lets a test run use its own file instead of the real one.
 const DATA_FILE = process.env.HONSE_DATA ? path.resolve(process.env.HONSE_DATA) : path.join(__dirname, 'data.json');
-const START_CARROTS = 15;
+const START_CARROTS = 30;
 const MAX_NAME = 20;
 
 const MIME = {
@@ -103,12 +103,23 @@ const HONSE_COLORS = ['#ff4fa3', '#22d3ee', '#84e11c', '#ff8a1f', '#9b5cff', '#f
 
 const NAME_FIRST = [
   'Sir', 'Lil', 'Big', 'Captain', 'Doctor', 'Lady', 'Turbo', 'Sad', 'Mega', 'Beefy', 'Professor',
-  'Baron', 'Tiny', 'Old', 'Sweet', 'Grand', 'Moist', 'Saint', 'Agent', 'DJ', 'Count', 'Wet',
+    'Baron', 'Tiny', 'Old', 'Sweet', 'Grand', 'Moist', 'Saint', 'Agent', 'DJ', 'Count', 'Wet', 'Lord', 'Princess', 'Colonel', 'Major', 'General', 'Admiral', 'Chief', 'Master', 'Duke',
+    'King', 'Queen', 'Emperor', 'Empress', 'Baroness', 'Viscount', 'Viscountess', 'Marquis', 'Marchioness', 'Earl', 'Countess', 'Archduke', 'Archduchess', 'Prince', 'Princess', 'Sultan', 'Sultana',
+    'John', 'Jane', 'Alex', 'Sam', 'Taylor', 'Jordan', 'Casey', 'Morgan', 'Riley', 'Cameron', 'Drew', 'Quinn', 'Avery', 'Parker', 'Reese', 'Rowan', 'Skyler', 'Emery', 'Finley', 'Harper', 'Jesse', 'Sexy',
+    'Fluffy', 'Spicy', 'Chonky', 'Bouncy', 'Wobbly', 'Snuggly', 'Fuzzy', 'Squishy', 'Jumpy', 'Silly', 'Goofy', 'Happy', 'Grumpy', 'Sleepy', 'Lazy', 'Crazy', 'Wild', 'Zany', 'Nutty',
 ];
 const NAME_LAST = [
   'Clompers', 'Haybale', 'Hoofington', 'Neighbors', 'Gallop', 'Stompy', 'Boxy', 'Trotsworth',
   'Squarebutt', 'Honk', 'Mane', 'Carrotface', 'Glue Dodger', 'McHonse', 'Sugarcube', 'Fetlock',
-  'Whinny', 'Saddlebags', 'Bucket', 'Corners', 'Brick', 'Oats', 'Nosebag', 'Stablemate',
+    'Whinny', 'Saddlebags', 'Bucket', 'Corners', 'Brick', 'Oats', 'Nosebag', 'Stablemate',
+    'Flapjack', 'Pancake', 'Waffles', 'Syrup', 'Butter', 'Jam', 'Toast', 'Biscuit', 'Muffin', 'Croissant',
+    'Bellbottoms', 'Featherfoot', 'Snuffleupagus', 'Wobblebottom', 'Fuzzybutt', 'Snickerdoodle', 
+    'Atticous', 'Wellington', 'Montgomery', 'Harrington', 'Fitzgerald', 'Abernathy', 'Kingsley', 'Throckmorton',
+    'Horse Toucher', 'Haystack', 'Carrot Top', 'Mr. Ed', 'Seabiscuit', 'Secretariat', 'Black Beauty', 'Silver', 'Shadowfax',
+    'Kneesocks', 'Whiskers', 'Fluffy', 'Snickers', 'Sprinkles', 'Cupcake', 'Marshmallow', 'Pudding', 'Brownie', 'Cookie',
+    'Undeniable', 'Unstoppable', 'Incredible', 'Magnificent', 'Majestic', 'Glorious', 'Fabulous', 'Spectacular', 'Phenomenal', 'Extraordinary',
+    'Beautiful', 'Gorgeous', 'Stunning', 'Radiant', 'Dazzling', 'Brilliant', 'Splendid', 'Marvelous', 'Wonderful', 'Fantastic',
+    'Lasty', 'Fatty', 'Terrible', 'Leebowhitz', 'McFluffington', 'Oatsworth', 'Carrotmuncher', 'Haybale', 'Snuffleupagus', 'Wobblebottom', 'Fuzzybutt', 'Snickerdoodle',
 ];
 
 function weightedShape() {
@@ -164,9 +175,41 @@ function rollHonse() {
   };
 }
 
+// Only offered to players in debt: wild shapes, clashing stripes, and the
+// shop pays you 0 to 5 carrots to take one.
+const CRAZY_SHAPES = [
+  { w: 1, h: 6, label: 'Pole' },
+  { w: 7, h: 1, label: 'Train' },
+  { w: 6, h: 6, label: 'Mega Block' },
+  { w: 2, h: 7, label: 'Skyscraper' },
+  { w: 1, h: 1, label: 'Speck' },
+  { w: 7, h: 3, label: 'Bus' },
+];
+
+function rollCrazyHonse() {
+  const shape = pick(CRAZY_SHAPES);
+  const base = {};
+  for (const s of STATS) base[s] = pick([0, 0, 1, 5, 7]);
+  const colors = [...HONSE_COLORS].sort(() => Math.random() - 0.5);
+  return {
+    ...rollHonse(),
+    shape: shape.label,
+    w: shape.w,
+    h: shape.h,
+    color: colors[0],
+    color2: colors[1],
+    crazy: true,
+    base,
+    price: randInt(-5, 0),
+  };
+}
+
+const DEBT_DEALS = 2; // crazy honses and cheap items offered to players in debt
+
 function fillHonseShop(p) {
   if (!Array.isArray(p.shop)) p.shop = [];
-  while (p.shop.length < SHOP_HONSES) p.shop.push(rollHonse());
+  const crazy = p.carrots < 0 ? DEBT_DEALS : 0;
+  while (p.shop.length < SHOP_HONSES) p.shop.push(p.shop.length < crazy ? rollCrazyHonse() : rollHonse());
 }
 
 // ---------- items ----------
@@ -183,10 +226,17 @@ function rollItemKey() {
 
 // Each player has their own 4-item shop. Entries get an id so two of the
 // same item can sit in the shop at once.
+// Players in debt also get items that pay them 0 to 5 carrots to take.
 function rollItemShop(p) {
   p.itemShop = [];
-  for (let i = 0; i < SHOP_ITEMS; i++) p.itemShop.push({ id: newId(), key: rollItemKey() });
+  for (let i = 0; i < SHOP_ITEMS; i++) {
+    const entry = { id: newId(), key: rollItemKey() };
+    if (p.carrots < 0 && i < DEBT_DEALS) entry.price = randInt(-5, 0);
+    p.itemShop.push(entry);
+  }
 }
+
+const itemPrice = (entry) => (Number.isFinite(entry.price) ? entry.price : ITEMS[entry.key].price);
 
 // Reshuffle cost follows Fibonacci: 1, 1, 2, 3, 5, 8, ... Resets after each race.
 function fib(n) {
@@ -228,6 +278,7 @@ function publicMe(p) {
     shop: p.shop,
     itemShop: p.itemShop,
     reshuffleCost: reshuffleCost(p),
+    bets: game.bets.get(p.id) || [],
     inventory: p.inventory,
     friends: p.friends,
     createdAt: p.createdAt,
@@ -277,6 +328,7 @@ function honseFromBackup(raw) {
     w,
     h,
     color: /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color : pick(HONSE_COLORS),
+    ...(raw.crazy && /^#[0-9a-f]{6}$/i.test(raw.color2) ? { crazy: true, color2: raw.color2 } : {}),
     base,
     items: Array.isArray(raw.items) ? raw.items : [],
     happiness: clamp(num(raw.happiness), 0, 100),
@@ -309,16 +361,51 @@ const SPONSOR_BRANDS = [
   'Lofi Playlist Radio', 'Melted Tuna Inc.', 'The Snail', 'Zorthoth Amulets', 'Wax Wings Air',
   'Pig and Grease', 'Certificate of Completion Co.', 'Bowl of Worms', 'Special Soap',
 ];
+// Runner with the most (or least) of something, or null. Ties go to the
+// better finisher.
+function most(order, score, { min = 1e-9, least = false } = {}) {
+  let best = null;
+  let bestScore = 0;
+  for (const r of order) {
+    const v = score(r);
+    if (!(v >= min)) continue;
+    if (!best || (least ? v < bestScore : v > bestScore)) {
+      best = r;
+      bestScore = v;
+    }
+  }
+  return best;
+}
+
+const ALWAYS_SHARE = 0.75; // "always" means at least 75% of the race in that spot
+
+// place(order, race) picks the runner who meets the goal, or null for nobody.
+// Goals with `sure` always pay something. Goals without place need the real
+// race (bumps, deaths, statuses) and aren't rolled yet.
 const SPONSOR_GOALS = [
-  'First to finish',
-  'Second to last',
-  'Dead last',
-  'Exactly third place',
-  'Killingest honse',
-  'First honse to die',
-  'Last honse standing',
-  'First honse to become depressed',
-  'Most bumped honse',
+  { goal: 'First to finish', sure: true, place: (order) => order[0] },
+  { goal: 'Second to finish', sure: true, place: (order) => order[1] },
+  { goal: 'Exactly third place', sure: true, place: (order) => order[2] },
+  { goal: 'Second to last', place: (order) => order[order.length - 2] },
+  { goal: 'Dead last', place: (order) => order[order.length - 1] },
+  // Led for a while, but didn't win.
+  { goal: 'First for a bit', place: (order) => most(order.slice(1), (r) => r.time.first) },
+  { goal: 'Second to last for a long while', place: (order) => most(order, (r) => r.time.secondLast) },
+  // Led, but for the shortest time of anyone who led.
+  { goal: 'First for a second', place: (order) => most(order, (r) => r.time.first, { least: true }) },
+  // Lost the most places in the last stretch.
+  { goal: 'Last minute fail', place: (order, race) => (race.late ? most(order, (r) => order.indexOf(r) + 1 - r.lateStart) : null) },
+  // Gained the most places in the last stretch.
+  { goal: 'Last minute win', place: (order, race) => (race.late ? most(order, (r) => r.lateStart - (order.indexOf(r) + 1)) : null) },
+  { goal: 'Always last', place: (order, race) => most(order, (r) => r.time.last, { min: race.t * ALWAYS_SHARE }) },
+  { goal: 'Always first', place: (order, race) => most(order, (r) => r.time.first, { min: race.t * ALWAYS_SHARE }) },
+  { goal: 'Mostly first', place: (order) => most(order, (r) => r.time.first) },
+  { goal: 'Mostly last', place: (order) => most(order, (r) => r.time.last) },
+  { goal: 'Killingest honse' },
+  { goal: 'First honse to die' },
+  { goal: 'Last honse standing' },
+  { goal: 'First honse to become depressed' },
+  { goal: 'Most bumped honse' },
 ];
 
 // ----- petting and combos -----
@@ -370,15 +457,57 @@ function honseIsRacing(id) {
 }
 
 function rollSponsors() {
-  const goals = [...SPONSOR_GOALS].sort(() => Math.random() - 0.5).slice(0, 3);
+  const ready = SPONSOR_GOALS.filter((g) => g.place);
+  const goals = [...ready].sort(() => Math.random() - 0.5).slice(0, 3);
   const brands = [...SPONSOR_BRANDS].sort(() => Math.random() - 0.5);
-  return goals.map((goal, i) => ({ brand: brands[i], goal, payout: randInt(-1, 20) }));
+  return goals.map((g, i) => ({ brand: brands[i], goal: g.goal, payout: g.sure ? randInt(1, 20) : randInt(-1, 20) }));
+}
+
+// ----- payouts and bets -----
+
+const PLACE_PRIZES = [10, 6, 4, 2]; // 1st to 4th; everyone else who finishes gets 1
+const LAST_PLACE = -1; // dead last loses a carrot
+const WINNING_MULT = 0.1; // each point of Winning adds 10% to positive payouts
+const BET_MAX = 5;
+const LOSE_ODDS = 1.2;
+
+const withWinning = (n, stats) => (n > 0 ? Math.round(n * (1 + WINNING_MULT * (stats.winning || 0))) : n);
+
+// Win odds shrink as more players back the same honse to win.
+function oddsFor(honseId, fieldSize) {
+  let backers = 0;
+  for (const bets of game.bets.values()) for (const b of bets) if (b.honseId === honseId && b.call === 'win') backers++;
+  const win = clamp(Math.round(((fieldSize * 0.9) / (1 + backers)) * 2) / 2, 1.5, 10);
+  return { win, lose: LOSE_ODDS };
+}
+
+// Who runs if the race starts now: entries, then AI honses to fill.
+function upcomingField() {
+  const field = [];
+  for (const e of game.entries) {
+    const h = db.honses[e.honseId];
+    const p = db.players[e.playerId];
+    if (h && p) field.push({ honse: h, owner: p.name, ownerId: p.id, ai: false });
+  }
+  for (const h of game.ai) {
+    if (field.length >= MIN_RUNNERS) break;
+    field.push({ honse: h, owner: 'AI', ai: true });
+  }
+  return field;
+}
+
+function rollAiField() {
+  return Array.from({ length: MIN_RUNNERS }, () => rollHonse());
 }
 
 const game = {
   phase: 'lobby',
   raceNo: 1,
   entries: [], // { honseId, playerId }
+  ai: [], // AI honses for the next race, rolled early so they can be bet on
+  bets: new Map(), // playerId -> [{ honseId, call: 'win' | 'lose', amount, odds }]
+  payouts: {}, // last race: playerId -> { places, sponsors, bets, total }
+  sponsorWins: [], // last race: who each sponsor paid
   sponsors: rollSponsors(),
   auto: { on: false, left: 0, gapMs: DEFAULT_GAP_MS },
   nextAt: null, // when the next race starts (auto mode)
@@ -402,7 +531,10 @@ function onlinePlayerIds() {
 }
 
 function runnerInfo(r) {
-  return { id: r.id, name: r.name, w: r.w, h: r.h, color: r.color, owner: r.owner, ai: r.ai, boost: r.boost || null };
+  return {
+    id: r.id, name: r.name, w: r.w, h: r.h, color: r.color, color2: r.color2, crazy: r.crazy,
+    owner: r.owner, ai: r.ai, boost: r.boost || null,
+  };
 }
 
 function worldState() {
@@ -433,6 +565,25 @@ function worldState() {
       .map((p) => ({ id: p.id, name: p.name, online: online.has(p.id), entered: entered[p.id] || 0 }))
       .sort((a, b) => b.online - a.online || a.name.localeCompare(b.name)),
     runners: game.race ? game.race.runners.map(runnerInfo) : null,
+    field:
+      game.phase === 'lobby'
+        ? upcomingField().map((f, _, all) => ({
+            id: f.honse.id,
+            name: f.honse.name,
+            w: f.honse.w,
+            h: f.honse.h,
+            color: f.honse.color,
+            color2: f.honse.color2,
+            crazy: f.honse.crazy,
+            items: f.honse.items,
+            owner: f.owner,
+            ai: f.ai,
+            odds: oddsFor(f.honse.id, all.length),
+          }))
+        : null,
+    payouts: game.payouts,
+    sponsorWins: game.sponsorWins,
+    betMax: BET_MAX,
     results: game.results,
     urls: siteUrls(),
   };
@@ -481,13 +632,17 @@ setInterval(() => {
 
 function startRace() {
   if (game.phase !== 'lobby') return;
-  const runners = [];
-  for (const e of game.entries) {
-    const h = db.honses[e.honseId];
-    const p = db.players[e.playerId];
-    if (h && p) runners.push({ ...h, owner: p.name, ownerId: p.id, ai: false });
+  const runners = upcomingField().map((f) => ({ ...f.honse, owner: f.owner, ownerId: f.ownerId || null, ai: f.ai }));
+  // Lock the odds. Bets on honses that aren't running are dropped.
+  const running = new Set(runners.map((r) => r.id));
+  for (const [pid, bets] of game.bets) {
+    const kept = bets.filter((b) => running.has(b.honseId));
+    for (const b of kept) {
+      const o = oddsFor(b.honseId, runners.length);
+      b.odds = b.call === 'win' ? o.win : o.lose;
+    }
+    game.bets.set(pid, kept);
   }
-  while (runners.length < MIN_RUNNERS) runners.push({ ...rollHonse(), owner: 'AI', ai: true });
   for (const r of runners) {
     r.d = 0;
     r.v = 0;
@@ -504,7 +659,11 @@ function startRace() {
       h.happiness = 0;
     }
   }
-  game.race = { runners, t: 0, finished: 0, frame: 0 };
+  for (const r of runners) {
+    r.time = { first: 0, secondLast: 0, last: 0 }; // seconds spent in each spot
+    r.lateStart = 0; // place when the leader hit the last stretch
+  }
+  game.race = { runners, t: 0, finished: 0, frame: 0, late: false };
   game.phase = 'racing';
   game.nextAt = null;
   if (game.auto.on) game.auto.left = Math.max(0, game.auto.left - 1);
@@ -528,6 +687,17 @@ function stepRace(dt) {
       r.place = ++race.finished;
     }
   }
+  // Who is where right now, for the sponsor goals.
+  const now = [...race.runners].sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || b.d - a.d);
+  const n = now.length;
+  now[0].time.first += dt;
+  now[n - 1].time.last += dt;
+  if (n >= 2) now[n - 2].time.secondLast += dt;
+  // The last stretch starts when the leader passes 80% of the race.
+  if (!race.late && now[0].d >= TRACK_LEN * 0.8) {
+    race.late = true;
+    now.forEach((r, i) => (r.lateStart = i + 1));
+  }
   // Ends when everyone is home, or after 75 seconds (stragglers ranked by distance).
   if (race.finished === race.runners.length || race.t > 75) finishRace();
 }
@@ -539,12 +709,63 @@ function raceFrame() {
 function finishRace() {
   const race = game.race;
   const order = [...race.runners].sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || b.d - a.d);
-  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r) }));
+  settle(order);
+  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r), carrots: r.carrots || 0 }));
   game.phase = 'results';
   game.resultsUntil = Date.now() + RESULTS_MS;
   console.log(`Race ${game.raceNo} won by ${order[0].name} (${order[0].owner})`);
   for (const c of clients) if (c.host) sseSend(c.res, 'frame', raceFrame());
   broadcastWorld();
+}
+
+// Pay out places, sponsors and bets. Carrots can go negative.
+function settle(order) {
+  const payouts = {};
+  const pay = (pid, kind, n) => {
+    if (!pid || !db.players[pid] || !n) return;
+    const row = (payouts[pid] = payouts[pid] || { places: 0, sponsors: 0, bets: 0, total: 0 });
+    row[kind] += n;
+    row.total += n;
+  };
+
+  order.forEach((r, i) => {
+    let prize = i < PLACE_PRIZES.length ? PLACE_PRIZES[i] : 1;
+    if (i === order.length - 1) prize = LAST_PLACE;
+    r.carrots = r.ai ? 0 : withWinning(prize, r.stats);
+    pay(r.ownerId, 'places', r.carrots);
+  });
+
+  game.sponsorWins = game.sponsors.map((s) => {
+    const goal = SPONSOR_GOALS.find((g) => g.goal === s.goal);
+    const r = goal && goal.place ? goal.place(order, game.race) : null;
+    if (!r) return { ...s, honse: null };
+    const n = r.ai ? 0 : withWinning(s.payout, r.stats);
+    r.carrots = (r.carrots || 0) + n;
+    pay(r.ownerId, 'sponsors', n);
+    return { ...s, honse: r.name, owner: r.owner, carrots: n };
+  });
+
+  // Bets: a right call pays amount x odds, a wrong one the negative of that.
+  const winner = order[0].id;
+  for (const [pid, bets] of game.bets) {
+    for (const b of bets) {
+      const right = b.call === 'win' ? b.honseId === winner : b.honseId !== winner;
+      const n = Math.round(b.amount * b.odds);
+      pay(pid, 'bets', right ? n : -n);
+    }
+  }
+
+  for (const [pid, row] of Object.entries(payouts)) db.players[pid].carrots += row.total;
+  for (const r of order) {
+    const h = !r.ai && db.honses[r.id];
+    if (!h) continue;
+    h.races = (h.races || 0) + 1;
+    if (r === order[0]) h.wins = (h.wins || 0) + 1;
+    h.earnings = (h.earnings || 0) + (r.carrots || 0);
+  }
+  game.payouts = payouts;
+  save();
+  for (const pid of Object.keys(payouts)) pushMe(pid);
 }
 
 // After the results screen: new race number, sponsors and shops.
@@ -563,6 +784,8 @@ function endResults() {
   game.raceNo += 1;
   db.raceNo = game.raceNo;
   game.entries = [];
+  game.bets = new Map();
+  game.ai = rollAiField();
   game.sponsors = rollSponsors();
   for (const p of Object.values(db.players)) {
     p.shop = [];
@@ -665,6 +888,7 @@ const actions = {
     const p = byToken(body.token);
     if (!p) return { error: 'Profile not found', gone: true };
     game.entries = game.entries.filter((e) => e.playerId !== p.id);
+    game.bets.delete(p.id);
     for (const id of p.honses) {
       const h = db.honses[id];
       if (h) {
@@ -706,14 +930,15 @@ const actions = {
     const i = (p.itemShop || []).findIndex((x) => x.id === body.shopId);
     if (i < 0) return { error: 'That item is not for sale anymore' };
     const item = ITEMS[p.itemShop[i].key];
-    if (item.price > 0 && p.carrots < item.price) {
-      return { error: `Not enough carrots: ${item.name} costs ${item.price}` };
+    const price = itemPrice(p.itemShop[i]);
+    if (price > 0 && p.carrots < price) {
+      return { error: `Not enough carrots: ${item.name} costs ${price}` };
     }
-    p.carrots -= item.price;
+    p.carrots -= price;
     p.inventory.push(p.itemShop[i].key);
     p.itemShop.splice(i, 1);
     save();
-    console.log(`${p.name} bought ${item.name} for ${item.price}`);
+    console.log(`${p.name} bought ${item.name} for ${price}`);
     return { me: publicMe(p), bought: item.name };
   },
 
@@ -811,6 +1036,22 @@ const actions = {
     if (game.entries.length === before) return { error: 'That honse was not entered' };
     broadcastWorld();
     return {};
+  },
+
+  // { token, honseId, call: 'win' | 'lose', amount: -5..5 } -> bet on a honse
+  // in the next race. Amount 0 removes the bet. Not capped by your carrots.
+  bet(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    if (game.phase !== 'lobby') return { error: 'Bets open again after this race' };
+    if (!upcomingField().some((f) => f.honse.id === body.honseId)) return { error: 'That honse is not in the next race' };
+    const call = body.call === 'lose' ? 'lose' : 'win';
+    const amount = clamp(Math.round(Number(body.amount)) || 0, -BET_MAX, BET_MAX);
+    const bets = (game.bets.get(p.id) || []).filter((b) => b.honseId !== body.honseId);
+    if (amount) bets.push({ honseId: body.honseId, call, amount });
+    game.bets.set(p.id, bets);
+    broadcastWorld(); // odds changed
+    return { me: publicMe(p) };
   },
 
   // ----- host (big screen) controls -----
@@ -937,6 +1178,7 @@ function siteUrls() {
 
 loadDb();
 game.raceNo = db.raceNo || 1;
+game.ai = rollAiField();
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');

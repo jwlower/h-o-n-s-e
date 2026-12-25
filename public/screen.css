@@ -283,6 +283,10 @@ button.wide { width: 100%; font-size: 18px; padding: 10px; }
 .overlay .big-sponsor .muted { font-size: 18px; }
 .overlay .big-sponsor .payout { font-size: 40px; }
 
+.overlay .won { min-width: 52px; text-align: right; }
+.overlay .sponsor-wins { margin-top: 10px; border-top: 3px dashed rgba(0, 0, 0, 0.25); padding-top: 8px; font-size: 18px; }
+.overlay .sponsor-win { padding: 2px 0; }
+
 .overlay .result {
   display: flex;
   align-items: center;

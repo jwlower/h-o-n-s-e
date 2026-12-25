@@ -17,7 +17,7 @@ Source material: `honse game art.bmp` and `main menus.txt`.
 
 ## 2. Profiles
 
-- Make a profile by typing a name. You start with 15 carrots and no honse: your first honse has to be bought.
+- Make a profile by typing a name. You start with 30 carrots and no honse: your first honse has to be bought.
 - Profiles are cached on the phone, so players keep their honses on later days.
 - Each phone holds up to 3 profiles. Players can make a new one or switch between them.
 - If the server's data was lost, the phone's cached copy restores the profile.
@@ -144,6 +144,8 @@ Examples, with a honse at 2x odds:
 - Sponsors are modifiers on the race. Players do not talk to or pick sponsors.
 - The 3 sponsors for the upcoming race show on the big screen (and on phones) before the race, so players can plan their honses and bets around them.
 - Each sponsor pays -1 to 20 carrots to whoever's honse achieves its goal. A -1 sponsor is a trap: achieving it costs you 1 carrot.
+- First to finish, second to finish and exactly third place always pay 1 to 20, never 0 or -1.
+- Position goals, tracked through the race: first for a bit (led longest without winning), second to last for a long while, first for a second (led for the shortest time), last minute fail (lost the most places in the last 20%), last minute win (gained the most), always first and always last (75% of the race in that spot, or nobody gets it), mostly first, mostly last.
 - Example goals:
   - Killingest honse.
   - First honse to die.

@@ -148,10 +148,15 @@ function renderOverlay() {
           <span class="place">#${r.place}</span>
           <span class="honse-chip" style="background:${esc(r.color)}"></span>${esc(r.name)}
           <span class="who">${r.ai ? 'AI' : esc(r.owner)}</span>
+          <span class="won">${r.ai ? '' : payout(r.carrots)}</span>
         </div>`
       )
       .join('');
-    el.innerHTML = `<div class="card"><h1>Race ${world.raceNo} results</h1>${rows}</div>`;
+    const sponsorRows = (world.sponsorWins || [])
+      .filter((s) => s.honse)
+      .map((s) => `<div class="sponsor-win"><b>${esc(s.goal)}:</b> ${esc(s.honse)}${s.owner && s.owner !== 'AI' ? ` (${esc(s.owner)})` : ''} ${payout(s.carrots)}</div>`)
+      .join('');
+    el.innerHTML = `<div class="card"><h1>Race ${world.raceNo} results</h1>${rows}${sponsorRows ? `<div class="sponsor-wins">${sponsorRows}</div>` : ''}</div>`;
     el.hidden = false;
   } else if (showSponsors && world.phase === 'lobby') {
     const rows = world.sponsors
@@ -271,9 +276,26 @@ function drawHonse(h, x, y, cell, label, t, moving) {
   ctx.fillStyle = '#1b1b1b';
   ctx.fillRect(left + 1, top + hh, 3, 4 + step);
   ctx.fillRect(left + w - 4, top + hh, 3, 4 - step);
-  // Body.
+  // Body. Crazy honses get clashing stripes.
   ctx.fillStyle = h.color;
   ctx.fillRect(left, top, w, hh);
+  if (h.crazy && h.color2) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, w, hh);
+    ctx.clip();
+    ctx.fillStyle = h.color2;
+    const band = Math.max(3, cell / 2);
+    for (let s = -hh; s < w; s += band * 2) {
+      ctx.beginPath();
+      ctx.moveTo(left + s, top + hh);
+      ctx.lineTo(left + s + band, top + hh);
+      ctx.lineTo(left + s + band + hh, top);
+      ctx.lineTo(left + s + hh, top);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
   ctx.lineWidth = 2;
   ctx.strokeStyle = '#1b1b1b';
   ctx.strokeRect(left, top, w, hh);
