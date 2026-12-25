@@ -8,6 +8,8 @@ const ctx = canvas.getContext('2d');
 let world = null;
 let worldAt = 0;
 let frames = { prev: null, cur: null }; // race positions, interpolated between
+let pops = []; // bump and knockout text on the track: { i, text, color, at }
+let feed = []; // latest knockouts: { text, at }
 let showSponsors = false;
 let board = null; // { players, history }
 let showBoard = false;
@@ -52,6 +54,8 @@ live.addEventListener('world', (e) => {
   worldAt = Date.now();
   if (world.phase === 'racing' && prevPhase !== 'racing') {
     frames = { prev: null, cur: null };
+    pops = [];
+    feed = [];
     showSponsors = false;
     showBoard = false;
     showQr = false;
@@ -74,7 +78,24 @@ live.addEventListener('board', (e) => {
 live.addEventListener('frame', (e) => {
   frames.prev = frames.cur;
   frames.cur = { ...JSON.parse(e.data), at: performance.now() };
+  addEvents(frames.cur.events || []);
 });
+const BONKS = ['BONK!', 'BUMP!', 'THWACK!', 'CLONK!', 'OOF!', 'NEIGH!'];
+function addEvents(events) {
+  const at = performance.now();
+  for (const e of events) {
+    const a = world.runners && world.runners[e.a];
+    const b = world.runners && world.runners[e.b];
+    if (!a || !b) continue;
+    if (e.k === 'ko') {
+      pops.push({ i: e.a, text: 'KO!', color: '#ff3b3b', big: true, at });
+      feed.unshift({ text: `${b.name} flattened ${a.name}`, at });
+    } else if (e.n >= 8) pops.push({ i: e.a, text: BONKS[Math.floor(Math.random() * BONKS.length)], color: '#ffffff', at });
+  }
+  pops = pops.slice(-14);
+  feed = feed.slice(0, 4);
+}
+
 live.addEventListener('error', () => {
   $('status').textContent = 'Reconnecting...';
 });
@@ -166,8 +187,8 @@ function renderOverlay() {
       .map(
         (r) => `
         <div class="result ${r.place === 1 ? 'first' : ''}">
-          <span class="place">#${r.place}</span>
-          <span class="honse-chip" style="background:${esc(r.color)}"></span>${esc(r.name)}
+          <span class="place">${r.ko ? 'KO' : `#${r.place}`}</span>
+          <span class="honse-chip" style="background:${esc(r.color)}"></span>${esc(r.name)}${r.kos ? `<span class="kos">${r.kos} KO${r.kos === 1 ? '' : 's'}</span>` : ''}
           <span class="who">${r.ai ? 'AI' : esc(r.owner)}</span>
           <span class="won">${r.ai ? '' : payout(r.carrots)}</span>
         </div>`
@@ -307,8 +328,18 @@ function drawTrack(g, lanes) {
   }
 }
 
-function laneOffset(g, i, n) {
-  return -g.band / 2 + (g.band * (i + 0.5)) / n;
+// y is 0 (inside) to 1 (outside). The margin keeps bodies on the sand.
+function laneOffset(g, y) {
+  return (y - 0.5) * (g.band - 16);
+}
+
+function drawHpBar(x, top, w, share) {
+  const bw = Math.max(16, w);
+  const left = Math.round(x - bw / 2);
+  ctx.fillStyle = '#1b1b1b';
+  ctx.fillRect(left - 1, top - 1, bw + 2, 5);
+  ctx.fillStyle = share > 0.5 ? '#84e11c' : share > 0.25 ? '#ff8a1f' : '#ff3b3b';
+  ctx.fillRect(left, top, Math.max(1, bw * share), 3);
 }
 
 function drawHonse(h, x, y, cell, label, t, moving) {
@@ -478,20 +509,57 @@ function draw(now) {
     const { prev, cur } = frames;
     const alpha = cur ? Math.min(1, (now - cur.at) / 100) : 0;
     let leader = 0;
-    runners.forEach((r, i) => {
-      let d = 0;
-      if (cur) d = prev ? prev.d[i] + (cur.d[i] - prev.d[i]) * alpha : cur.d[i];
+    const at = runners.map((r, i) => {
+      const mix = (key) => (!cur ? 0 : prev ? prev[key][i] + (cur[key][i] - prev[key][i]) * alpha : cur[key][i]);
+      const d = mix('d');
+      const y = cur ? mix('y') : (i + 0.5) / n;
       leader = Math.max(leader, d);
-      const p = posAt(g, d / world.lap, laneOffset(g, i, n));
-      const moving = world.phase === 'racing' && d < world.lap * world.laps;
-      drawHonse(r, p.x, p.y, cell, n <= 16 ? r.name : '', t, moving);
+      return { d, hp: cur ? cur.hp[i] : r.maxHp, ...posAt(g, d / world.lap, laneOffset(g, y)) };
     });
+    // Knocked out honses lie on their backs, under everyone else.
+    runners.forEach((r, i) => {
+      if (at[i].hp > 0) return;
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      ctx.translate(at[i].x, at[i].y);
+      ctx.rotate(Math.PI);
+      drawHonse(r, 0, 0, cell, '', t, false);
+      ctx.restore();
+    });
+    runners.forEach((r, i) => {
+      const p = at[i];
+      if (p.hp <= 0) return;
+      const moving = world.phase === 'racing' && p.d < world.lap * world.laps;
+      drawHonse(r, p.x, p.y, cell, n <= 16 ? r.name : '', t, moving);
+      drawHpBar(p.x, p.y + (r.h * cell) / 2 + 7, r.w * cell, p.hp / r.maxHp);
+    });
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    pops = pops.filter((p) => now - p.at < (p.big ? 1400 : 700));
+    for (const p of pops) {
+      const age = now - p.at;
+      const spot = at[p.i];
+      if (!spot) continue;
+      ctx.font = `900 ${p.big ? 30 : 15}px "Arial Black", Impact, sans-serif`;
+      ctx.lineWidth = p.big ? 6 : 4;
+      ctx.strokeStyle = '#1b1b1b';
+      ctx.strokeText(p.text, spot.x, spot.y - 22 - age / 40);
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, spot.x, spot.y - 22 - age / 40);
+    }
     const happy = runners.filter((r) => r.boost);
     if (world.phase === 'racing' && happy.length && cur && cur.t < 4) {
       drawHappy(g, happy);
     } else if (world.phase === 'racing') {
       const lap = Math.min(world.laps, Math.floor(leader / world.lap) + 1);
       infieldText(g, `LAP ${lap} / ${world.laps}`, `Race ${world.raceNo}`);
+      const size = Math.min(18, g.rc * 0.09);
+      ctx.font = `700 ${size}px system-ui, sans-serif`;
+      feed.forEach((f, i) => {
+        ctx.globalAlpha = 1 - i * 0.2;
+        ctx.fillText(fitText(f.text, 2 * g.a + g.rc), g.cx, g.cy + Math.min(40, g.rc * 0.25) + (i + 1.6) * size * 1.25);
+      });
+      ctx.globalAlpha = 1;
     }
   }
   requestAnimationFrame(draw);

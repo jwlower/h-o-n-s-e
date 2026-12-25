@@ -424,8 +424,8 @@ function removeHonse(p, h, status) {
 // ---------- race night ----------
 // Phases: 'lobby' (entries open) -> 'racing' -> 'results' -> 'lobby'.
 // The host starts races by hand, or turns on auto mode: N races with a
-// timer between them. The race itself is a placeholder until the real
-// simulation (items, bumps, statuses) is built.
+// timer between them. In the race honses change lanes, bump, lose HP and get
+// knocked out. Statuses and item effects are not built yet.
 
 const MAX_ENTRIES = 2; // per player per race
 const MIN_RUNNERS = 8; // AI honses fill up to this
@@ -433,9 +433,21 @@ const RESULTS_MS = 12000;
 const EARLY_START_MS = 10000; // auto mode: everyone online has entered
 const DEFAULT_GAP_MS = 5 * 60 * 1000;
 const LAP = 100;
-const LAPS = 1; // one lap while testing; scope says 3
+const LAPS = 3;
 const TRACK_LEN = LAP * LAPS;
 const TICK_MS = 50;
+
+// Race feel. Change these to tune the chaos.
+const GRACE_S = 1.5; // no bumps while the pack leaves the line
+const BUMP_GAP_S = 0.7; // a honse can only be in one bump this often
+const HP_BASE = 26;
+const LATE_S = 20; // stragglers get this long after the first finisher
+const MAX_RACE_S = 100;
+const KO_BOUNTY = 2; // carrots for knocking a honse out
+
+const topSpeed = (fast) => 6 + (4.5 * fast) / (fast + 14); // never past 10.5
+const bumpDamage = (hit) => 3 + (24 * hit) / (hit + 16); // never past 27
+const maxHp = (r) => Math.round(HP_BASE + r.w * r.h + (90 * r.stats.shoe) / (r.stats.shoe + 25));
 
 const SPONSOR_BRANDS = [
   'NotCoke Soda', 'Hydrox Knockoff Cookies', 'Glue Co.', 'Big Carrot', 'Stable Genius LLC',
@@ -461,12 +473,13 @@ function most(order, score, { min = 1e-9, least = false } = {}) {
 const ALWAYS_SHARE = 0.75; // "always" means at least 75% of the race in that spot
 
 // place(order, race) picks the runner who meets the goal, or null for nobody.
-// Goals with `sure` always pay something. Goals without place need the real
-// race (bumps, deaths, statuses) and aren't rolled yet.
+// Goals with `sure` always pay if anyone finishes in that spot. Goals without
+// place need statuses and aren't rolled yet.
+const finisher = (order, i) => (order[i] && order[i].place ? order[i] : null);
 const SPONSOR_GOALS = [
-  { goal: 'First to finish', sure: true, place: (order) => order[0] },
-  { goal: 'Second to finish', sure: true, place: (order) => order[1] },
-  { goal: 'Exactly third place', sure: true, place: (order) => order[2] },
+  { goal: 'First to finish', sure: true, place: (order) => finisher(order, 0) },
+  { goal: 'Second to finish', sure: true, place: (order) => finisher(order, 1) },
+  { goal: 'Exactly third place', sure: true, place: (order) => finisher(order, 2) },
   { goal: 'Second to last', place: (order) => order[order.length - 2] },
   { goal: 'Dead last', place: (order) => order[order.length - 1] },
   // Led for a while, but didn't win.
@@ -482,11 +495,12 @@ const SPONSOR_GOALS = [
   { goal: 'Always first', place: (order, race) => most(order, (r) => r.time.first, { min: race.t * ALWAYS_SHARE }) },
   { goal: 'Mostly first', place: (order) => most(order, (r) => r.time.first) },
   { goal: 'Mostly last', place: (order) => most(order, (r) => r.time.last) },
-  { goal: 'Killingest honse' },
-  { goal: 'First honse to die' },
-  { goal: 'Last honse standing' },
+  { goal: 'Killingest honse', place: (order) => most(order, (r) => r.koCount) },
+  { goal: 'First honse to die', place: (order) => most(order, (r) => r.diedAt || 0, { least: true }) },
+  // The last survivor on the track, if anyone got knocked out.
+  { goal: 'Last honse standing', place: (order) => (order.some((r) => r.diedAt) ? order.filter((r) => !r.diedAt).pop() || null : null) },
   { goal: 'First honse to become depressed' },
-  { goal: 'Most bumped honse' },
+  { goal: 'Most bumped honse', place: (order) => most(order, (r) => r.bumped) },
 ];
 
 // ----- petting and combos -----
@@ -587,7 +601,7 @@ const game = {
   entries: [], // { honseId, playerId }
   ai: [], // AI honses for the next race, rolled early so they can be bet on
   bets: new Map(), // playerId -> [{ honseId, call: 'win' | 'lose', amount, odds }]
-  payouts: {}, // last race: playerId -> { places, sponsors, bets, total }
+  payouts: {}, // last race: playerId -> { places, kos, sponsors, bets, total }
   sponsorWins: [], // last race: who each sponsor paid
   sponsors: rollSponsors(),
   auto: { on: false, left: 0, gapMs: DEFAULT_GAP_MS },
@@ -614,7 +628,7 @@ function onlinePlayerIds() {
 function runnerInfo(r) {
   return {
     id: r.id, name: r.name, w: r.w, h: r.h, color: r.color, color2: r.color2, crazy: r.crazy,
-    owner: r.owner, ai: r.ai, boost: r.boost || null,
+    owner: r.owner, ai: r.ai, boost: r.boost || null, maxHp: r.maxHp, ko: !!r.diedAt,
   };
 }
 
@@ -754,7 +768,7 @@ setInterval(() => {
   for (const c of clients) c.res.write(': ping\n\n');
 }, 25000);
 
-// ----- the race (placeholder) -----
+// ----- the race -----
 
 function startRace() {
   if (game.phase !== 'lobby') return;
@@ -785,11 +799,26 @@ function startRace() {
       h.happiness = 0;
     }
   }
+  // Lanes are drawn at random, 0 (inside) to 1 (outside).
+  const lanes = runners.map((_, i) => (i + 0.5) / runners.length).sort(() => Math.random() - 0.5);
+  // Body size on the track, matching how big the screen draws them.
+  const n = runners.length;
+  const cell = n <= 8 ? 7 : n <= 16 ? 5 : 4;
+  runners.forEach((r, i) => {
+    r.maxHp = r.hp = maxHp(r);
+    r.y = r.ty = lanes[i];
+    r.halfLen = (r.w * cell) / 36; // track units
+    r.halfWid = (r.h * cell) / 2 / Math.max(70, Math.min(150, n * 6)); // share of the track's width
+    r.nextBump = GRACE_S;
+    r.diedAt = null;
+    r.koCount = 0;
+    r.bumped = 0;
+  });
   for (const r of runners) {
     r.time = { first: 0, secondLast: 0, last: 0 }; // seconds spent in each spot
     r.lateStart = 0; // place when the leader hit the last stretch
   }
-  game.race = { runners, t: 0, finished: 0, frame: 0, late: false };
+  game.race = { runners, t: 0, finished: 0, firstHome: null, frame: 0, late: false, events: [] };
   game.phase = 'racing';
   game.nextAt = null;
   if (game.auto.on) game.auto.left = Math.max(0, game.auto.left - 1);
@@ -797,46 +826,117 @@ function startRace() {
   broadcastWorld();
 }
 
+// Finishers first, then honses still running, then the knocked out (the
+// longer they lasted the better).
+function rankRunners(runners) {
+  const group = (r) => (r.place ? 0 : r.diedAt ? 2 : 1);
+  return [...runners].sort(
+    (a, b) => group(a) - group(b) || (a.place ? a.place - b.place : a.diedAt ? b.diedAt - a.diedAt : b.d - a.d)
+  );
+}
+
 function stepRace(dt) {
   const race = game.race;
   race.t += dt;
   for (const r of race.runners) {
-    if (r.place) continue;
-    // Chaos: every honse's mood swings all the time.
-    if (Math.random() < dt * 0.8) r.jit = rand(0.55, 1.45);
-    const target = (5 + r.stats.fast * 0.5) * r.jit;
-    const accel = 2 + r.stats.shoe * 0.5;
+    if (r.place || r.diedAt) continue;
+    // Chaos: every honse's mood swings all the time, and so does its lane.
+    if (Math.random() < dt * 0.8) r.jit = rand(0.6, 1.4);
+    if (Math.random() < dt * 0.6) r.ty = Math.random();
+    r.y += clamp(r.ty - r.y, -0.25 * dt, 0.25 * dt);
+    const target = topSpeed(r.stats.fast) * r.jit;
+    const accel = 2 + Math.min(12, r.stats.shoe * 0.5);
     r.v = r.v < target ? Math.min(target, r.v + accel * dt) : Math.max(target, r.v - 4 * dt);
     r.d += r.v * dt;
     if (r.d >= TRACK_LEN) {
       r.d = TRACK_LEN;
       r.place = ++race.finished;
+      if (race.firstHome === null) race.firstHome = race.t;
     }
   }
-  // Who is where right now, for the sponsor goals.
-  const now = [...race.runners].sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || b.d - a.d);
+  stepBumps(race);
+
+  // Who is where right now, for the sponsor goals. Knocked out honses don't
+  // hold a spot anymore.
+  const all = rankRunners(race.runners);
+  const now = all.filter((r) => !r.diedAt);
   const n = now.length;
-  now[0].time.first += dt;
-  now[n - 1].time.last += dt;
-  if (n >= 2) now[n - 2].time.secondLast += dt;
-  // The last stretch starts when the leader passes 80% of the race.
-  if (!race.late && now[0].d >= TRACK_LEN * 0.8) {
-    race.late = true;
-    now.forEach((r, i) => (r.lateStart = i + 1));
+  if (n) {
+    now[0].time.first += dt;
+    now[n - 1].time.last += dt;
+    if (n >= 2) now[n - 2].time.secondLast += dt;
+    // The last stretch starts when the leader passes 80% of the race.
+    if (!race.late && now[0].d >= TRACK_LEN * 0.8) {
+      race.late = true;
+      all.forEach((r, i) => (r.lateStart = i + 1));
+    }
   }
-  // Ends when everyone is home, or after 75 seconds (stragglers ranked by distance).
-  if (race.finished === race.runners.length || race.t > 75) finishRace();
+  const running = now.some((r) => !r.place);
+  const tooLate = race.t > MAX_RACE_S || (race.firstHome !== null && race.t > race.firstHome + LATE_S);
+  if (!running || tooLate) finishRace();
 }
 
+// Honses that overlap hit each other. Laps don't matter: a leader can bump a
+// honse it is lapping.
+function stepBumps(race) {
+  const list = race.runners;
+  // Bigger fields bump far more often, so each bump hurts less.
+  const crowd = Math.min(1, (8 / list.length) ** 0.4);
+  const free = (r) => !r.place && !r.diedAt && race.t >= r.nextBump;
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i];
+      const b = list[j];
+      if (!free(a) || !free(b)) continue;
+      let gap = (a.d - b.d) % LAP;
+      if (gap > LAP / 2) gap -= LAP;
+      if (gap < -LAP / 2) gap += LAP;
+      if (Math.abs(gap) > a.halfLen + b.halfLen || Math.abs(a.y - b.y) > a.halfWid + b.halfWid) continue;
+      const toB = Math.max(1, Math.round(bumpDamage(a.stats.hit) * crowd * rand(0.5, 1.5)));
+      const toA = Math.max(1, Math.round(bumpDamage(b.stats.hit) * crowd * rand(0.5, 1.5)));
+      a.nextBump = b.nextBump = race.t + BUMP_GAP_S;
+      race.events.push({ k: 'bump', a: i, b: j, n: Math.max(toA, toB) });
+      hurt(race, a, toA, b);
+      hurt(race, b, toB, a);
+      // Shove them apart.
+      const side = a.y === b.y ? (Math.random() < 0.5 ? 1 : -1) : Math.sign(a.y - b.y);
+      a.ty = clamp(a.y + side * 0.3, 0, 1);
+      b.ty = clamp(b.y - side * 0.3, 0, 1);
+    }
+  }
+}
+
+function hurt(race, r, damage, by) {
+  r.hp = Math.max(0, r.hp - damage);
+  r.bumped++;
+  r.v *= 1 - Math.min(0.7, 0.2 + damage / 40);
+  if (r.hp > 0) return;
+  r.diedAt = race.t;
+  r.v = 0;
+  by.koCount++;
+  race.events.push({ k: 'ko', a: race.runners.indexOf(r), b: race.runners.indexOf(by) });
+}
+
+// What the big screen draws. Hands over the bumps and knockouts since the
+// last frame.
 function raceFrame() {
-  return { t: game.race.t, d: game.race.runners.map((r) => Math.round(r.d * 10) / 10) };
+  const race = game.race;
+  const events = race.events;
+  race.events = [];
+  return {
+    t: race.t,
+    d: race.runners.map((r) => Math.round(r.d * 10) / 10),
+    y: race.runners.map((r) => Math.round(r.y * 100) / 100),
+    hp: race.runners.map((r) => r.hp),
+    events,
+  };
 }
 
 function finishRace() {
   const race = game.race;
-  const order = [...race.runners].sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || b.d - a.d);
+  const order = rankRunners(race.runners);
   settle(order);
-  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r), carrots: r.carrots || 0 }));
+  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r), carrots: r.carrots || 0, kos: r.koCount }));
   game.phase = 'results';
   game.resultsUntil = Date.now() + RESULTS_MS;
   console.log(`Race ${game.raceNo} won by ${order[0].name} (${order[0].owner})`);
@@ -844,21 +944,25 @@ function finishRace() {
   broadcastWorld();
 }
 
-// Pay out places, sponsors and bets. Carrots can go negative.
+// Pay out places, knockouts, sponsors and bets. Carrots can go negative.
 function settle(order) {
   const payouts = {};
   const pay = (pid, kind, n) => {
     if (!pid || !db.players[pid] || !n) return;
-    const row = (payouts[pid] = payouts[pid] || { places: 0, sponsors: 0, bets: 0, total: 0 });
+    const row = (payouts[pid] = payouts[pid] || { places: 0, kos: 0, sponsors: 0, bets: 0, total: 0 });
     row[kind] += n;
     row.total += n;
   };
 
   order.forEach((r, i) => {
     let prize = i < PLACE_PRIZES.length ? PLACE_PRIZES[i] : 1;
+    if (r.diedAt && i > 0) prize = 0; // knocked out honses win nothing
     if (i === order.length - 1) prize = LAST_PLACE;
     r.carrots = r.ai ? 0 : withWinning(prize, r.stats);
     pay(r.ownerId, 'places', r.carrots);
+    const bounty = r.ai ? 0 : withWinning(r.koCount * KO_BOUNTY, r.stats);
+    r.carrots += bounty;
+    pay(r.ownerId, 'kos', bounty);
   });
 
   game.sponsorWins = game.sponsors.map((s) => {
@@ -887,6 +991,7 @@ function settle(order) {
     if (!h) continue;
     h.races = (h.races || 0) + 1;
     if (r === order[0]) h.wins = (h.wins || 0) + 1;
+    h.kills = (h.kills || 0) + r.koCount;
     h.earnings = (h.earnings || 0) + (r.carrots || 0);
   }
   game.payouts = payouts;

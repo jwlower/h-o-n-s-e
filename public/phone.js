@@ -297,6 +297,12 @@ function statChips(stats) {
     .join('');
 }
 
+// Slot size that keeps big combo items inside the detail panel.
+function itemCell(key) {
+  const size = Math.max(...ITEMS[key].cells.map((p) => Math.max(p[0], p[1]))) + 1;
+  return Math.min(24, Math.floor(104 / size) - 2);
+}
+
 // Item thumbnails: small items get bigger cells so they stay visible.
 function itemThumb(key, rot = 0) {
   const c = ITEMS[key].cells;
@@ -364,7 +370,7 @@ function itemDetail(key, buyEntry, count) {
   return `
     <div class="detail">
       <div class="detail-top">
-        <div class="detail-art item">${itemArt(key, 24)}</div>
+        <div class="detail-art item">${itemArt(key, itemCell(key))}</div>
         <div class="detail-info">
           <div class="name">${esc(item.name)}${count > 1 ? ` <span class="muted">x${count}</span>` : ''}</div>
           <div class="chips">${statChips(item.stats)}</div>
@@ -559,13 +565,25 @@ async function pet(e) {
   setHappy(r.happiness);
   if (r.combos && r.combos.length) {
     setMe(r.me);
-    showCombo(r.combos[r.combos.length - 1].result);
+    showCombos(r.combos.map((c) => c.result));
   } else cacheMe(state.token, state.me);
 }
 
-function showCombo(key) {
+// One pet can set off a chain: show each combo in turn.
+function showCombos(keys) {
+  clearTimeout(showCombos.timer);
+  const next = (i) => {
+    showCombo(keys[i], i);
+    if (i + 1 < keys.length) showCombos.timer = setTimeout(() => next(i + 1), 1500);
+  };
+  next(0);
+}
+
+function showCombo(key, chain = 0) {
   const el = document.getElementById('combo');
-  el.innerHTML = `<div class="combo-card"><div class="combo-title">COMBO!</div>${itemArt(key, 30)}<div class="name">${esc(ITEMS[key].name)}</div></div>`;
+  el.innerHTML = `<div class="combo-card"><div class="combo-title">COMBO${chain ? ` x${chain + 1}` : ''}!</div>${itemArt(key, 30)}<div class="name">${esc(ITEMS[key].name)}</div></div>`;
+  el.classList.remove('show');
+  void el.offsetWidth; // restart the pop
   el.classList.add('show');
   clearTimeout(showCombo.timer);
   showCombo.timer = setTimeout(() => el.classList.remove('show'), 2600);
@@ -1063,7 +1081,7 @@ function raceView() {
     const placed = w.results.filter((r) => me.honses.some((h) => h.id === r.id));
     const pay = w.payouts && w.payouts[me.id];
     const parts = [];
-    if (placed.length) parts.push(placed.map((r) => `${esc(r.name)} #${r.place}`).join(', '));
+    if (placed.length) parts.push(placed.map((r) => `${esc(r.name)} ${r.ko ? 'KO' : `#${r.place}`}`).join(', '));
     if (pay) parts.push(`${pay.total >= 0 ? '+' : ''}${pay.total} carrots`);
     if (parts.length) last = `<p class="hint">Last race: ${parts.join('. ')}</p>`;
   }
