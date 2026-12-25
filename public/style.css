@@ -447,7 +447,7 @@ nav.tabs button:disabled { opacity: 0.35; }
 }
 
 .stat .label { width: 64px; text-transform: uppercase; }
-.stat .num { width: 18px; text-align: right; }
+.stat .num { width: 26px; margin-left: auto; text-align: right; }
 
 .stat .bar {
   flex: 1;
@@ -580,6 +580,17 @@ nav.tabs button:disabled { opacity: 0.35; }
   gap: 8px;
 }
 
+/* Dragging items. touch-action: none keeps the browser from scrolling. */
+.slot-grid, .editor .thumb { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.slot-cell.picked { box-shadow: inset 0 0 0 3px #fff; }
+.slot-cell.lifted { opacity: 0.25; }
+.slot-grid .landing { position: absolute; z-index: 2; background: rgba(132, 225, 28, 0.75); border: 2px solid var(--ink); pointer-events: none; }
+
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 8; pointer-events: none; filter: drop-shadow(5px 5px 0 rgba(0, 0, 0, 0.35)); }
+.drag-ghost i { position: absolute; border: 3px solid var(--ink); }
+.drag-ghost.bad { opacity: 0.55; }
+.tray-buttons { display: flex; gap: 6px; }
+
 /* ---------- pet zone ---------- */
 
 .meter {
@@ -683,6 +694,15 @@ nav.tabs button:disabled { opacity: 0.35; }
   color: var(--pink);
   -webkit-text-stroke: 2px var(--ink);
 }
+
+.buyrow.retire { flex-wrap: wrap; }
+.last-race { flex: none; max-height: 32px; line-height: 16px; overflow: hidden; margin: 0; }
+.honse.old { filter: grayscale(0.75); }
+
+.farm { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-wrap: wrap; align-content: flex-end; justify-content: space-around; gap: 6px; background: #7ccf4a; border: 3px solid var(--ink); padding: 6px; }
+.farm > div { display: flex; flex-direction: column; align-items: center; max-width: 30%; }
+.farm > div > span { font: 700 11px system-ui, sans-serif; text-align: center; }
+.deal-grid button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 
 /* ---------- crazy honses and bets ---------- */
 

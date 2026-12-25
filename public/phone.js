@@ -28,7 +28,8 @@ const state = {
   importCode: '',
   betCall: 'win',
   betAmount: 1,
-  editItem: null, // item key picked in the editor
+  editItem: null, // item key picked in the tray
+  editSel: null, // index of the placed item that is selected
   rot: 0, // rotation of the picked item, quarter turns
   busy: false,
 };
@@ -137,9 +138,14 @@ function connectLive() {
   if (state.live) state.live.close();
   const live = new EventSource('/events?token=' + encodeURIComponent(state.token));
   live.addEventListener('world', (e) => {
+    const before = state.world && state.world.phase;
     state.world = JSON.parse(e.data);
     state.worldAt = Date.now();
     render();
+    if (state.world.phase === 'results' && before === 'racing') {
+      const dead = state.world.results.filter((r) => r.ko && r.ownerId === state.me.id);
+      if (dead.length) toast(`${dead.map((r) => r.name).join(' and ')} died`);
+    }
   });
   live.addEventListener('board', (e) => {
     state.board = JSON.parse(e.data);
@@ -259,7 +265,7 @@ function honseArt(h, maxPx = 96) {
     .map((i) => (i < 0 ? '<i></i>' : `<i class="full" style="background:${esc(ITEMS[h.items[i].key].color)}"></i>`))
     .join('');
   return `
-    <div class="honse ${h.crazy ? 'crazy' : ''}" style="--c:${esc(h.color)};--c2:${esc(h.color2 || h.color)};--cell:${cell}px;--w:${h.w};--h:${h.h}">
+    <div class="honse ${RULES.tooOld(h) ? 'old' : ''} ${h.crazy ? 'crazy' : ''}" style="--c:${esc(h.color)};--c2:${esc(h.color2 || h.color)};--cell:${cell}px;--w:${h.w};--h:${h.h}">
       <div class="body">${slots}<b>H</b></div>
       <div class="legs"><span></span><span></span></div>
     </div>`;
@@ -282,7 +288,7 @@ function statBars(base) {
     ([key, label]) => `
       <div class="stat">
         <span class="label">${label}</span>
-        <span class="bar">${'<i></i>'.repeat(Math.max(0, base[key]))}</span>
+        <span class="bar">${'<i></i>'.repeat(Math.max(0, Math.min(11, base[key])))}</span>
         <span class="num">${base[key]}</span>
       </div>`
   ).join('')}</div>`;
@@ -295,6 +301,11 @@ function statChips(stats) {
       return `<span class="chip ${v < 0 ? 'bad' : ''}">${v > 0 ? '+' : ''}${v} ${label}</span>`;
     })
     .join('');
+}
+
+function ageChip(item) {
+  if (!item.age) return '';
+  return `<span class="chip ${item.age > 0 ? 'bad' : ''}">${item.age > 0 ? '+' : ''}${item.age} age${item.once ? '' : ' a race'}</span>`;
 }
 
 // Slot size that keeps big combo items inside the detail panel.
@@ -342,6 +353,8 @@ function selected(group, ids) {
   return state.sel[group];
 }
 
+const ageText = (h) => (RULES.tooOld(h) ? `Age ${h.age}: too old to race` : `Age ${h.age || 0} of ${RULES.MAX_AGE}`);
+
 function honseDetail(h, buy) {
   const short = buy && h.price > 0 && state.me.carrots < h.price;
   return `
@@ -351,10 +364,13 @@ function honseDetail(h, buy) {
         <div class="detail-info">
           <div class="name">${esc(h.name)}</div>
           <div class="muted">${esc(h.shape)} ${h.w}x${h.h}, ${h.w * h.h} slots</div>
+          <div class="muted">${ageText(h)}</div>
           ${
             buy
               ? `<div class="buyrow">${priceTag(h.price)}
                  <button class="lime" data-act="buyHonse" data-id="${esc(h.id)}" ${short || state.busy ? 'disabled' : ''}>${short ? 'Too pricey' : 'Buy'}</button></div>`
+              : RULES.tooOld(h)
+                ? `<div class="buyrow retire"><button class="lime small" data-act="farm" data-id="${esc(h.id)}">Happy farm</button><button class="pink small" data-act="glue" data-id="${esc(h.id)}">Glue ${gluePrice(h)}</button></div>`
               : `<div class="buyrow"><button class="pink" data-act="petzone" data-id="${esc(h.id)}">Pet</button><button class="lime" data-act="edit" data-id="${esc(h.id)}">Fit items</button></div>`
           }
         </div>
@@ -373,7 +389,7 @@ function itemDetail(key, buyEntry, count) {
         <div class="detail-art item">${itemArt(key, itemCell(key))}</div>
         <div class="detail-info">
           <div class="name">${esc(item.name)}${count > 1 ? ` <span class="muted">x${count}</span>` : ''}</div>
-          <div class="chips">${statChips(item.stats)}</div>
+          <div class="chips">${statChips(item.stats)}${ageChip(item)}</div>
           ${item.effect ? `<div class="effect">${esc(item.effect)}</div>` : ''}
           ${
             buyEntry
@@ -439,7 +455,10 @@ function editorView() {
   const occ = RULES.occupancy(h, ITEMS);
   const cell = Math.max(18, Math.min(48, Math.floor(296 / h.w), Math.floor(176 / h.h)));
 
-  // The grid: empty slots place the picked item, item slots take it out.
+  if (state.editSel !== null && !h.items[state.editSel]) state.editSel = null;
+  const sel = state.editSel === null ? null : h.items[state.editSel];
+
+  // The grid: drag items around, or tap one to select it.
   const slots = [];
   for (let y = 0; y < h.h; y++) {
     for (let x = 0; x < h.w; x++) {
@@ -451,7 +470,7 @@ function editorView() {
         const same = (dx, dy) => occ[y + dy] && occ[y + dy][x + dx] === i;
         const edges = [same(0, -1) ? 't' : '', same(1, 0) ? 'r' : '', same(0, 1) ? 'b' : '', same(-1, 0) ? 'l' : ''].join(' ');
         slots.push(
-          `<button class="slot-cell full ${edges}" style="background:${esc(ITEMS[it.key].color)}" data-act="unplace" data-index="${i}"></button>`
+          `<button class="slot-cell full ${edges} ${i === state.editSel ? 'picked' : ''}" style="background:${esc(ITEMS[it.key].color)}" data-act="pickItem" data-index="${i}"></button>`
         );
       }
     }
@@ -470,7 +489,7 @@ function editorView() {
       )
     : `<p class="hint">No items left. Buy more in the Items tab.</p>`;
 
-  const picked = state.editItem ? ITEMS[state.editItem] : null;
+  const picked = sel ? ITEMS[sel.key] : state.editItem ? ITEMS[state.editItem] : null;
   const stats = RULES.honseStats(h, ITEMS);
   return `
     <section class="panel editor">
@@ -484,31 +503,214 @@ function editorView() {
       <div class="stat-mini">${STATS.map(([key, label]) => `<span>${label} <b>${stats[key]}</b></span>`).join('')}</div>
       <div class="tray-head">
         <span class="mini-title">${picked ? esc(picked.name) : 'Pick an item'}</span>
-        <button class="small" data-act="rotate" ${picked ? '' : 'disabled'}>Rotate</button>
+        <span class="tray-buttons">
+          ${sel ? '<button class="small ghost" data-act="takeOut">Take out</button>' : ''}
+          <button class="small" data-act="rotate" ${picked ? '' : 'disabled'}>Rotate</button>
+        </span>
       </div>
       ${tray}
-      <p class="hint">${picked ? 'Tap a slot to place it there.' : 'Tap an item in the honse to take it out.'}</p>
+      <p class="hint">${sel ? 'Drag it around. Drag it off to take it out.' : 'Drag items into your honse.'}</p>
     </section>`;
 }
 
-async function placeItem(x, y) {
-  const h = state.me.honses.find((hh) => hh.id === state.editing);
-  if (!state.editItem) return toast('Pick an item first');
-  if (!RULES.canPlace(h, ITEMS, state.editItem, x, y, state.rot)) return toast("Doesn't fit there");
+const editedHonse = () => state.me.honses.find((h) => h.id === state.editing);
+
+// Change the honse on screen right away, then let the server confirm it.
+async function editCall(action, data, change) {
+  if (state.busy) return;
+  const undo = JSON.stringify(state.me);
+  change();
   state.busy = true;
-  const r = await api('place', { honseId: h.id, key: state.editItem, x, y, rot: state.rot });
+  render();
+  const r = await api(action, { honseId: state.editing, ...data });
   state.busy = false;
-  if (r.me) setMe(r.me);
-  else toast(r.error);
+  if (!r.ok) {
+    state.editSel = null;
+    toast(r.error);
+  }
+  setMe(r.me || JSON.parse(undo));
 }
 
-async function unplaceItem(index) {
-  state.busy = true;
-  const r = await api('unplace', { honseId: state.editing, index });
-  state.busy = false;
-  if (r.me) setMe(r.me);
-  else toast(r.error);
+function placeItem(key, x, y, rot) {
+  const h = editedHonse();
+  return editCall('place', { key, x, y, rot }, () => {
+    state.me.inventory.splice(state.me.inventory.indexOf(key), 1);
+    h.items.push({ key, x, y, rot });
+    state.editSel = h.items.length - 1; // ready to rotate
+    state.editItem = null;
+    state.rot = 0;
+  });
 }
+
+function moveItem(index, x, y, rot) {
+  const it = editedHonse().items[index];
+  state.editSel = index;
+  state.editItem = null;
+  if (it.x === x && it.y === y && it.rot === rot) return render();
+  return editCall('move', { index, key: it.key, x, y, rot }, () => Object.assign(it, { x, y, rot }));
+}
+
+function takeOut(index) {
+  const h = editedHonse();
+  return editCall('unplace', { index }, () => {
+    state.me.inventory.push(h.items[index].key);
+    h.items.splice(index, 1);
+    state.editSel = null;
+  });
+}
+
+// The nearest spot to x, y (can be fractions) where the item fits, or null.
+// `index` is the item's own place in the honse, so it doesn't block itself.
+function nearestFit(key, rot, x, y, index, reach) {
+  const h = editedHonse();
+  const test = { ...h, items: h.items.filter((_, i) => i !== index) };
+  let best = null;
+  for (let cy = Math.floor(y - reach); cy <= Math.ceil(y + reach); cy++) {
+    for (let cx = Math.floor(x - reach); cx <= Math.ceil(x + reach); cx++) {
+      const far = Math.hypot(cx - x, cy - y);
+      if (far > reach || (best && far >= best.far)) continue;
+      if (RULES.canPlace(test, ITEMS, key, cx, cy, rot)) best = { x: cx, y: cy, far };
+    }
+  }
+  return best;
+}
+
+const shapeSize = (cells) => [Math.max(...cells.map((c) => c[0])) + 1, Math.max(...cells.map((c) => c[1])) + 1];
+const shapeText = (cells) => cells.map((c) => c.join()).sort().join(' ');
+
+// Turn the selected item in place, nudging it over if it needs the room.
+function rotatePlaced(index) {
+  const it = editedHonse().items[index];
+  const now = RULES.itemCells(ITEMS, it.key, it.rot);
+  const [w, h] = shapeSize(now);
+  for (let turn = 1; turn < 4; turn++) {
+    const rot = (it.rot + turn) % 4;
+    const cells = RULES.itemCells(ITEMS, it.key, rot);
+    if (shapeText(cells) === shapeText(now)) continue;
+    const [nw, nh] = shapeSize(cells);
+    const spot = nearestFit(it.key, rot, it.x + (w - nw) / 2, it.y + (h - nh) / 2, index, 2.3);
+    if (spot) return moveItem(index, spot.x, spot.y, rot);
+  }
+  toast('No room to turn');
+}
+
+// Taps in the editor: tray items, placed items and empty slots.
+function editorTap(d) {
+  if (state.busy) return;
+  if (d.act === 'sel') {
+    if (state.editItem !== d.id) state.rot = 0;
+    state.editItem = d.id;
+    state.editSel = null;
+    return render();
+  }
+  if (d.act === 'pickItem') {
+    // Tap to select, tap again to turn.
+    if (state.editSel === Number(d.index)) return rotatePlaced(state.editSel);
+    state.editSel = Number(d.index);
+    state.editItem = null;
+    return render();
+  }
+  const it = state.editSel === null ? null : editedHonse().items[state.editSel];
+  const key = it ? it.key : state.editItem;
+  if (!key) return toast('Pick an item first');
+  const rot = it ? it.rot : state.rot;
+  const spot = nearestFit(key, rot, Number(d.x), Number(d.y), state.editSel, 1.5);
+  if (!spot) return toast("Doesn't fit there");
+  return it ? moveItem(state.editSel, spot.x, spot.y, rot) : placeItem(key, spot.x, spot.y, rot);
+}
+
+// ----- dragging items -----
+
+let drag = null; // { key, rot, index, startX, startY, offX, offY, on, ghost, spot }
+let dragEndedAt = 0;
+const DRAG_START = 7; // pixels before a press becomes a drag
+
+app.addEventListener('pointerdown', (e) => {
+  if (!state.editing || state.busy || drag || !e.isPrimary || e.button) return;
+  const placed = e.target.closest('[data-act=pickItem]');
+  const thumb = e.target.closest('[data-act=sel][data-group=edit]');
+  const empty = e.target.closest('[data-act=cell]');
+  if (!placed && !thumb && !empty) return;
+  if (empty) {
+    drag = { id: e.pointerId, tap: empty.dataset, startX: e.clientX, startY: e.clientY };
+    return;
+  }
+  const index = placed ? Number(placed.dataset.index) : null;
+  const it = placed ? editedHonse().items[index] : null;
+  const key = it ? it.key : thumb.dataset.id;
+  drag = { id: e.pointerId, tap: (placed || thumb).dataset, key, index, rot: it ? it.rot : key === state.editItem ? state.rot : 0, startX: e.clientX, startY: e.clientY, touch: e.pointerType !== 'mouse' };
+});
+
+function startDrag() {
+  const grid = document.querySelector('.slot-grid');
+  const cell = grid.querySelector('.slot-cell').getBoundingClientRect().width;
+  const box = grid.getBoundingClientRect();
+  const [w, h] = shapeSize(RULES.itemCells(ITEMS, drag.key, drag.rot));
+  const it = drag.index === null ? null : editedHonse().items[drag.index];
+  // Hold a placed item where it was grabbed, a tray item by its middle.
+  // On touch it floats up a bit so the finger doesn't hide it.
+  drag.offX = it ? drag.startX - (box.left + 4 + it.x * cell) : (w * cell) / 2;
+  drag.offY = (it ? drag.startY - (box.top + 4 + it.y * cell) : (h * cell) / 2) + (drag.touch ? 34 : 0);
+  Object.assign(drag, { on: true, grid, cell });
+  const ghost = document.createElement('div');
+  ghost.className = 'drag-ghost';
+  ghost.innerHTML = RULES.itemCells(ITEMS, drag.key, drag.rot)
+    .map(([x, y]) => `<i style="left:${x * cell}px;top:${y * cell}px;width:${cell}px;height:${cell}px;background:${ITEMS[drag.key].color}"></i>`)
+    .join('');
+  document.body.appendChild(ghost);
+  drag.ghost = ghost;
+  if (it) for (const el of grid.querySelectorAll(`[data-index="${drag.index}"]`)) el.classList.add('lifted');
+}
+
+function moveDrag(e) {
+  const left = e.clientX - drag.offX;
+  const top = e.clientY - drag.offY;
+  drag.ghost.style.transform = `translate(${left}px, ${top}px)`;
+  const box = drag.grid.getBoundingClientRect();
+  const x = (left - box.left - 4) / drag.cell;
+  const y = (top - box.top - 4) / drag.cell;
+  const [w, h] = shapeSize(RULES.itemCells(ITEMS, drag.key, drag.rot));
+  const honse = editedHonse();
+  // Over the honse if the item's middle is.
+  drag.over = x + w / 2 > 0 && x + w / 2 < honse.w && y + h / 2 > 0 && y + h / 2 < honse.h;
+  drag.spot = nearestFit(drag.key, drag.rot, x, y, drag.index, 1.5);
+  drag.grid.querySelectorAll('.landing').forEach((el) => el.remove());
+  drag.ghost.classList.toggle('bad', !drag.spot);
+  if (!drag.spot) return;
+  for (const [cx, cy] of RULES.itemCells(ITEMS, drag.key, drag.rot)) {
+    const el = document.createElement('i');
+    el.className = 'landing';
+    el.style.cssText = `left:${(drag.spot.x + cx) * drag.cell}px;top:${(drag.spot.y + cy) * drag.cell}px;width:${drag.cell}px;height:${drag.cell}px`;
+    drag.grid.appendChild(el);
+  }
+}
+
+function endDrag(drop) {
+  const d = drag;
+  drag = null;
+  if (!d) return;
+  dragEndedAt = Date.now();
+  // Never became a drag: it was a tap. Handled here because phones don't
+  // always send a click after a touch on the grid.
+  if (!d.on) return drop ? editorTap(d.tap) : undefined;
+  d.ghost.remove();
+  if (!drop || !state.me || !editedHonse()) return render();
+  if (d.spot) return d.index === null ? placeItem(d.key, d.spot.x, d.spot.y, d.rot) : moveItem(d.index, d.spot.x, d.spot.y, d.rot);
+  if (d.index !== null && !d.over) return takeOut(d.index);
+  if (d.over) toast("Doesn't fit there");
+  render();
+}
+
+window.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.on) {
+    if (!drag.key || Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_START) return;
+    startDrag();
+  }
+  moveDrag(e);
+});
+window.addEventListener('pointerup', (e) => drag && e.pointerId === drag.id && endDrag(true));
+window.addEventListener('pointercancel', (e) => drag && e.pointerId === drag.id && endDrag(false));
 
 // ----- Pet zone -----
 
@@ -603,7 +805,7 @@ function honseStoreView() {
   }
   return `
     <section class="panel">
-      <div class="panel-head"><h2>Honses for sale</h2><span class="muted">New every race</span></div>
+      <div class="panel-head"><h2>${state.me.wiped ? 'Crappy honses' : 'Honses for sale'}</h2><span class="muted">${state.me.wiped ? 'All you can get' : 'New every race'}</span></div>
       ${body}
     </section>`;
 }
@@ -710,14 +912,12 @@ const DEALS = [
   ['import', 'Import a honse'],
   ['out', 'Your offers'],
   ['wall', 'Friend wall'],
+  ['farm', 'Happy farm'],
 ];
 
-// Same formulas as the server, so the button can show the price.
+// Same formula as the server, so the button can show the price.
 const sellPrice = (key) => Math.max(0, Math.floor(ITEMS[key].price / 2));
-function gluePrice(h) {
-  const statSum = STATS.reduce((sum, [s]) => sum + (h.base[s] || 0), 0);
-  return Math.max(1, Math.round(h.w * h.h * 0.5 + statSum * 0.3));
-}
+const gluePrice = RULES.gluePrice;
 
 function otherPlayers() {
   return ((state.world && state.world.players) || []).filter((p) => p.id !== state.me.id);
@@ -782,7 +982,7 @@ function offerCard(list, incoming) {
 
 function dealsView() {
   const me = state.me;
-  const view = { trade: tradeView, gift: giftView, sell: sellView, glue: glueView, email: emailView, import: importView, out: outView, wall: wallView }[state.deal];
+  const view = { trade: tradeView, gift: giftView, sell: sellView, glue: glueView, email: emailView, import: importView, out: outView, wall: wallView, farm: farmView }[state.deal];
   if (view) return `<section class="panel deals">${view()}</section>`;
   const inc = me.offersIn || [];
   return `
@@ -938,6 +1138,20 @@ function wallView() {
     }`;
 }
 
+// Retired honses. Each sends home a carrot after every race.
+function farmView() {
+  const farm = state.me.farm || [];
+  const px = farm.length > 12 ? 24 : farm.length > 6 ? 34 : 50;
+  return `
+    ${dealHead('Happy farm')}
+    ${
+      farm.length
+        ? `<div class="farm">${farm.map((h) => `<div>${honseArt({ ...h, age: 0 }, px)}<span>${esc(h.name)}</span></div>`).join('')}</div>
+           <p class="hint">They send you ${farm.length} carrot${farm.length === 1 ? '' : 's'} after every race.</p>`
+        : empty('Honses that get too old to race can retire here.')
+    }`;
+}
+
 async function dealCall(action, data, done) {
   state.busy = true;
   render();
@@ -971,7 +1185,7 @@ function openEmail(e) {
 
 // ----- Board: leaderboard and honse history -----
 
-const GONE = { glued: 'glued', emailed: 'emailed away', deleted: 'retired' };
+const GONE = { glued: 'glued', emailed: 'emailed away', deleted: 'retired', dead: 'dead', farm: 'happy farm' };
 
 function signed(n) {
   return `${n > 0 ? '+' : ''}${n}`;
@@ -1078,12 +1292,19 @@ function raceView() {
   // How you did last race.
   let last = '';
   if (w && w.results && w.phase === 'lobby') {
-    const placed = w.results.filter((r) => me.honses.some((h) => h.id === r.id));
+    const placed = w.results.filter((r) => r.ownerId === me.id);
     const pay = w.payouts && w.payouts[me.id];
     const parts = [];
-    if (placed.length) parts.push(placed.map((r) => `${esc(r.name)} ${r.ko ? 'KO' : `#${r.place}`}`).join(', '));
+    if (placed.length) parts.push(placed.map((r) => `${esc(r.name)} ${r.ko ? 'died' : `#${r.place}`}`).join(', '));
     if (pay) parts.push(`${pay.total >= 0 ? '+' : ''}${pay.total} carrots`);
-    if (parts.length) last = `<p class="hint">Last race: ${parts.join('. ')}</p>`;
+    for (const r of placed) {
+      if (r.retired) parts.push(`${esc(r.name)} is too old to race now`);
+      const got = Object.entries(r.learned || {}).map(([k, v]) => `+${v} ${STATS.find(([s]) => s === k)[1]}`);
+      if (got.length) parts.push(`${esc(r.name)} learned ${got.join(', ')}`);
+    }
+    const found = placed.flatMap((r) => r.grabbed).filter((k) => ITEMS[k]);
+    if (found.length) parts.push(`Found ${found.map((k) => esc(ITEMS[k].name)).join(', ')}`);
+    if (parts.length) last = `<p class="hint last-race">Last race: ${parts.join('. ')}</p>`;
   }
 
   const bets = me.bets || [];
@@ -1103,16 +1324,17 @@ function raceView() {
     const h = me.honses.find((x) => x.id === sel);
     const isIn = mine.includes(h.id);
     const full = mine.length >= (w ? w.maxEntries : 2);
+    const old = RULES.tooOld(h);
     const button = isIn
       ? `<button class="pink" data-act="leave" data-id="${esc(h.id)}" ${open && !state.busy ? '' : 'disabled'}>Pull out</button>`
-      : `<button class="lime" data-act="enter" data-id="${esc(h.id)}" ${open && !full && !state.busy ? '' : 'disabled'}>${full ? '2 max' : 'Enter'}</button>`;
+      : `<button class="lime" data-act="enter" data-id="${esc(h.id)}" ${open && !full && !old && !state.busy ? '' : 'disabled'}>${old ? 'Too old' : full ? '2 max' : 'Enter'}</button>`;
     body = `
       <div class="panel-head"><h2>Your honses</h2><span class="muted">${mine.length} / ${w ? w.maxEntries : 2} entered</span></div>
       ${strip('race', me.honses.map((x) => ({ id: x.id, thumb: honseArt(x, 30), badge: mine.includes(x.id) ? 'IN' : '' })), sel)}
       <div class="enter-row">
         <div class="enter-art">${honseArt(h, 56)}</div>
         <div class="detail-info"><div class="name">${esc(h.name)}</div>
-          <div class="muted">${isIn ? 'Entered' : 'Not entered'}</div></div>
+          <div class="muted">Prizes x${RULES.stakes(RULES.honseStats(h, ITEMS))}. ${old ? 'Happy farm or glue' : isIn ? 'Entered' : 'If it dies, it dies'}</div></div>
         ${button}
       </div>`;
   }
@@ -1139,16 +1361,18 @@ function betView(open) {
   const mine = betOn(f.id);
   const badge = (b) => (b ? `${b.call === 'win' ? 'W' : 'L'}${b.amount > 0 ? '+' : ''}${b.amount}` : '');
   const max = w.betMax || 5;
-  const odds = state.betCall === 'win' ? f.odds.win : f.odds.lose;
   const amt = state.betAmount;
-  const right = Math.round(amt * odds);
+  const signed = (n) => `${n > 0 ? '+' : ''}${n}`;
+  const ifWins = RULES.betPays(state.betCall, amt, f.odds, true);
+  const ifLoses = RULES.betPays(state.betCall, amt, f.odds, false);
+  const full = !mine && bets.length >= (w.maxBets || 3);
   return `
     ${strip('bet', field.map((x) => ({ id: x.id, thumb: honseArt(x, 30), badge: badge(betOn(x.id)) })), sel)}
     <div class="bet-card">
       <div class="bet-head">
         <div class="enter-art">${honseArt(f, 36)}</div>
         <div class="detail-info"><div class="name">${esc(f.name)}</div>
-          <div class="muted">${f.ai ? 'AI' : esc(f.owner)}. Win x${f.odds.win}, lose x${f.odds.lose}</div></div>
+          <div class="muted">${f.ai ? 'AI' : esc(f.owner)}. Odds x${f.odds.win}</div></div>
       </div>
       <div class="bet-row">
         <div class="seg small-seg">
@@ -1161,10 +1385,10 @@ function betView(open) {
           <button data-act="betAmt" data-dir="1" ${amt >= max ? 'disabled' : ''}>+</button>
         </div>
       </div>
-      <div class="muted bet-math">Right: ${right >= 0 ? '+' : ''}${right}. Wrong: ${-right >= 0 ? '+' : ''}${-right}</div>
+      <div class="muted bet-math">Wins: ${signed(ifWins)}. Doesn't win: ${signed(ifLoses)}</div>
       <div class="buyrow">
         ${mine ? `<button class="ghost small" data-act="bet" data-id="${esc(f.id)}" data-clear="1">Cancel bet</button>` : '<span></span>'}
-        <button class="lime" data-act="bet" data-id="${esc(f.id)}" ${amt === 0 || state.busy ? 'disabled' : ''}>${mine ? 'Change bet' : 'Place bet'}</button>
+        <button class="lime" data-act="bet" data-id="${esc(f.id)}" ${amt === 0 || full || state.busy ? 'disabled' : ''}>${mine ? 'Change bet' : full ? `${w.maxBets} bets max` : 'Place bet'}</button>
       </div>
     </div>`;
 }
@@ -1196,6 +1420,7 @@ setInterval(() => {
 }, 500);
 
 function render() {
+  if (drag && drag.on) return; // don't pull the page out from under a drag; it renders when it ends
   app.innerHTML = state.me ? homeView() : pickView();
 }
 
@@ -1204,6 +1429,8 @@ function render() {
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  // The editor's taps and drags are already handled by then.
+  if (e.detail && Date.now() - dragEndedAt < 500 && (['cell', 'pickItem'].includes(el.dataset.act) || el.dataset.group === 'edit')) return;
   const d = el.dataset;
   switch (d.act) {
     case 'play': return playProfile(d.token);
@@ -1266,6 +1493,9 @@ app.addEventListener('click', (e) => {
       if (!confirm(`Send ${h.name} to the glue factory?`)) return;
       return dealCall('glue', { honseId: d.id }, (r) => toast(`Glued for ${r.price}`));
     }
+    case 'farm':
+      if (state.busy) return;
+      return dealCall('farm', { honseId: d.id }, (r) => toast(`${r.name} went to the happy farm`));
     case 'emailHonse': {
       if (state.busy) return;
       const h = state.me.honses.find((x) => x.id === d.id);
@@ -1304,6 +1534,7 @@ app.addEventListener('click', (e) => {
     case 'edit':
       state.editing = d.id;
       state.editItem = null;
+      state.editSel = null;
       state.rot = 0;
       return render();
     case 'back':
@@ -1311,22 +1542,20 @@ app.addEventListener('click', (e) => {
       state.petting = null;
       return render();
     case 'rotate':
+      if (state.editSel !== null) return state.busy ? undefined : rotatePlaced(state.editSel);
       state.rot = (state.rot + 1) % 4;
       return render();
     case 'cell':
-      if (state.busy) return;
-      return placeItem(Number(d.x), Number(d.y));
-    case 'unplace':
-      if (state.busy) return;
-      return unplaceItem(Number(d.index));
+    case 'pickItem':
+      return editorTap(d);
+    case 'takeOut':
+      return takeOut(state.editSel);
     case 'mode':
       state.stableMode = d.mode;
       return render();
     case 'sel':
-      if (d.group === 'edit') {
-        if (state.editItem !== d.id) state.rot = 0;
-        state.editItem = d.id;
-      } else state.sel[d.group] = d.id;
+      if (d.group === 'edit') return editorTap(d);
+      state.sel[d.group] = d.id;
       return render();
     case 'page':
       state.page[d.group] = Math.max(0, (state.page[d.group] || 0) + Number(d.dir));

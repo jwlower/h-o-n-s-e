@@ -55,7 +55,8 @@ The economy runs on small numbers.
 - Price: more slots cost more. Weird shapes are discounted, since many items will not fit.
 - Each honse has random base stats, nudged by shape: tall honses are prettier, long honses are faster, big honses hit harder.
 - The shop shows 5 random honses, refreshed after every race.
-- No genetics or breeding.
+- Honses age 1 per race they run. Some items age them faster, some make them younger. At age 10 they are too old to race: all that is left is the happy farm (1 carrot after every race) or the glue factory.
+- No genetics or breeding. Honses do learn from racing (section 9).
 
 ### Stats
 
@@ -123,19 +124,11 @@ Each item maps to one effect, so 149 items do not need 149 separate pieces of co
 
 - Before each race, players bet on any honse, including AI honses and other players' honses.
 - A bet is a call ("to win" or "to lose") plus an amount from -5 to +5 carrots.
-- Each honse has odds (a multiplier), shown before betting.
-- A negative bet flips the payout. It is a dumb way to bet against a honse without a real bet-against system. It is there to be stupid.
-- Payout: if your call is right you get amount x odds. If it is wrong you get the negative of that.
-
-Examples, with a honse at 2x odds:
-
-| Bet | Honse wins | Honse loses |
-|---|---|---|
-| +5 to win | +10 | -10 |
-| -5 to win | -10 | +10 |
-| +5 to lose | -10 | +10 |
-| -5 to lose | +10 | -10 |
-
+- Each honse has odds, shown before betting. They follow how strong the honse is, with a small cut for the house.
+- To win: a right call pays the bet x the odds. A wrong one costs the bet.
+- To lose: a small, likely win, and a big loss if the honse wins.
+- A negative bet is the same bet on the opposite call. It is there to be stupid.
+- 3 bets per race.
 - Bets are not capped by what you have. Overbet and end up negative, and you are stuck buying negative-cost items and honses until you climb out.
 
 ### Sponsors
@@ -157,11 +150,14 @@ Examples, with a honse at 2x odds:
 
 ## 9. The race (big screen)
 
-- Oval track like the drawing, 3 laps, about 30 to 45 seconds.
+- Oval track like the drawing, 1 lap, about 20 to 30 seconds.
 - Up to 40 honses on the track at once (20 players with 2 honses each). Lanes squeeze together and honses overlap. That is part of the mess.
 - The race is a chaotic mess. Item effects and bumps should make it hard to predict a winner, even with good stats.
 - Honses bounce along as their actual rectangle shapes with names and HP bars.
-- Honses next to each other bump. Hits do damage and slow the target. A honse at 0 HP is eliminated for this race only (it is fine afterwards).
+- Honses next to each other bump. Hits do damage and slow the target. A honse at 0 HP is dead for good. Its items scatter on the track and any honse that runs over one takes it. Items nobody takes are gone.
+- Players whose last honse died can only buy crappy honses.
+- Stronger honse, stronger reward, stronger risk: strong honses win up to 10x the prizes, take more damage, and get things thrown at them by the crowd.
+- Honses that live learn from the race: base stats and glue price go up. Losers and weak honses learn more, as a catch-up mechanic.
 - Honses get status effects during a race, mostly from items. Sponsor goals can use them too ("first honse to become depressed").
 - Item effects fire with big pop-up text ("BAZOOKA!").
 - Random pickups on the track: carrots, apples (heal), mystery boxes (random effect).
@@ -230,7 +226,7 @@ A starting set of nonsense. More get added as items need them.
 
 ## 15. Out of scope
 
-- Genetics, breeding, or honse aging.
+- Genetics or breeding.
 - Accounts, passwords, or security. Anyone on the Wi-Fi can open the big screen page.
 - Internet hosting. This runs on the local network only.
 - Sound and music (could be added later).

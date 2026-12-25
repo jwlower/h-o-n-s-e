@@ -86,13 +86,27 @@ function addEvents(events) {
   for (const e of events) {
     const a = world.runners && world.runners[e.a];
     const b = world.runners && world.runners[e.b];
-    if (!a || !b) continue;
-    if (e.k === 'ko') {
-      pops.push({ i: e.a, text: 'KO!', color: '#ff3b3b', big: true, at });
-      feed.unshift({ text: `${b.name} flattened ${a.name}`, at });
+    if (!a) continue;
+    if (e.k === 'fx') {
+      const item = window.HONSE_ITEMS[e.key];
+      if (!item) continue;
+      pops.push({ i: e.a, text: `${item.name.toUpperCase()}!`, color: item.combo ? '#ff4fa3' : '#ffd400', combo: item.combo, at });
+      if (item.combo) feed.unshift({ text: `${a.name}: ${item.name.toUpperCase()}!`, at });
+    } else if (e.k === 'crowd') {
+      pops.push({ i: e.a, text: ['TOMATO!', 'BOOOO!', 'SHOE!', 'CABBAGE!'][Math.floor(Math.random() * 4)], color: '#ff3b3b', at });
+    } else if (e.k === 'grab') {
+      const item = window.HONSE_ITEMS[e.key];
+      if (!item) continue;
+      pops.push({ i: e.a, text: `+${item.name}`, color: '#84e11c', at });
+      if (item.combo) feed.unshift({ text: `${a.name} grabbed ${item.name.toUpperCase()}`, at });
+    } else if (e.k === 'saved') {
+      pops.push({ i: e.a, text: 'NOPE!', color: '#84e11c', big: true, at });
+    } else if (e.k === 'ko') {
+      pops.push({ i: e.a, text: 'DEAD!', color: '#ff3b3b', big: true, at });
+      feed.unshift({ text: b ? `${b.name} killed ${a.name}` : `${a.name} is dead`, at });
     } else if (e.n >= 8) pops.push({ i: e.a, text: BONKS[Math.floor(Math.random() * BONKS.length)], color: '#ffffff', at });
   }
-  pops = pops.slice(-14);
+  pops = pops.slice(-16);
   feed = feed.slice(0, 4);
 }
 
@@ -187,8 +201,8 @@ function renderOverlay() {
       .map(
         (r) => `
         <div class="result ${r.place === 1 ? 'first' : ''}">
-          <span class="place">${r.ko ? 'KO' : `#${r.place}`}</span>
-          <span class="honse-chip" style="background:${esc(r.color)}"></span>${esc(r.name)}${r.kos ? `<span class="kos">${r.kos} KO${r.kos === 1 ? '' : 's'}</span>` : ''}
+          <span class="place">${r.ko ? 'DEAD' : `#${r.place}`}</span>
+          <span class="honse-chip" style="background:${esc(r.color)}"></span>${esc(r.name)}${r.kos ? `<span class="kos">${r.kos} kill${r.kos === 1 ? '' : 's'}</span>` : ''}
           <span class="who">${r.ai ? 'AI' : esc(r.owner)}</span>
           <span class="won">${r.ai ? '' : payout(r.carrots)}</span>
         </div>`
@@ -394,6 +408,93 @@ function drawHonse(h, x, y, cell, label, t, moving) {
   }
 }
 
+// ----- statuses, drawn as simple shapes around the honse -----
+
+function dot(x, y, size, color) {
+  ctx.fillStyle = '#1b1b1b';
+  ctx.fillRect(x - size / 2 - 1, y - size / 2 - 1, size + 2, size + 2);
+  ctx.fillStyle = color;
+  ctx.fillRect(x - size / 2, y - size / 2, size, size);
+}
+
+// Behind the honse: puddles, speed lines, rats.
+function drawUnder(st, r, x, y, cell, t) {
+  const w = r.w * cell;
+  const h = r.h * cell;
+  const puddle = (color) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(x, y + h / 2 + 3, w / 2 + 9, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  if (st.includes('sticky')) puddle('#6b4a1f');
+  if (st.includes('greased')) puddle('rgba(80,170,255,0.75)');
+  if (st.includes('ratking')) {
+    const rats = Math.max(4, Math.round(w / 6));
+    for (let i = 0; i < rats; i++) dot(x - w / 2 - 4 + ((w + 8) * i) / (rats - 1), y + h / 2 + 4 + Math.sin(t * 25 + i * 2) * 2, 5, '#8a8a8a');
+  }
+  if (st.includes('zoom') || st.includes('caffeinated')) {
+    ctx.strokeStyle = st.includes('zoom') ? '#ffffff' : '#7a4a21';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 3; i++) {
+      const ring = ((t * 2 + i / 3) % 1) * 14;
+      ctx.globalAlpha = 1 - ring / 14;
+      ctx.strokeRect(x - w / 2 - ring, y - h / 2 - ring, w + ring * 2, h + ring * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+// In front: flames, rain clouds, hearts, thoughts.
+function drawOver(st, r, x, y, cell, t) {
+  const w = r.w * cell;
+  const h = r.h * cell;
+  const top = y - h / 2;
+  if (st.includes('fire')) {
+    const n = Math.max(3, Math.round(w / 6));
+    for (let i = 0; i < n; i++) {
+      const fx = x - w / 2 + (w * (i + 0.5)) / n;
+      const fh = 9 + Math.sin(t * 20 + i * 2.3) * 4;
+      for (const [k, color] of [[1, '#ff3b3b'], [0.55, '#ffd400']]) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(fx - 5 * k, top + 3);
+        ctx.lineTo(fx, top + 3 - fh * k * 1.4);
+        ctx.lineTo(fx + 5 * k, top + 3);
+        ctx.fill();
+      }
+    }
+  }
+  const side = x + w / 2 + 9;
+  if (st.includes('depressed')) {
+    dot(x - 5, top - 8, 9, '#5a6b8c');
+    dot(x + 5, top - 9, 11, '#5a6b8c');
+    ctx.fillStyle = '#3b6bff';
+    for (let i = 0; i < 4; i++) ctx.fillRect(x - 9 + i * 6, top - 1 + ((t * 30 + i * 5) % 14), 2, 5);
+  }
+  if (st.includes('love')) {
+    for (let i = 0; i < 2; i++) {
+      const up = (t * 18 + i * 9) % 18;
+      dot(side - 3 + i * 6, top + 6 - up, 6, '#ff4fa3');
+    }
+  }
+  if (st.includes('possessed')) {
+    dot(x - Math.max(4, w / 4), y - 2, 4, '#ff0000');
+    dot(x + Math.max(4, w / 4), y - 2, 4, '#ff0000');
+  }
+  const word = st.includes('nap') ? 'zzz' : st.includes('dread') ? 'why?' : st.includes('haunted') ? 'boo' : '';
+  if (word) {
+    ctx.font = '900 14px "Arial Black", Impact, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ffffff';
+    ctx.strokeText(word, side - 3, y + Math.sin(t * 4) * 2);
+    ctx.fillStyle = '#5b1f8c';
+    ctx.fillText(word, side - 3, y + Math.sin(t * 4) * 2);
+  }
+}
+
 function infieldText(g, big, small) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -516,7 +617,21 @@ function draw(now) {
       leader = Math.max(leader, d);
       return { d, hp: cur ? cur.hp[i] : r.maxHp, ...posAt(g, d / world.lap, laneOffset(g, y)) };
     });
-    // Knocked out honses lie on their backs, under everyone else.
+    // Dropped items, waiting to be run over.
+    for (const [key, d, y] of (cur && cur.drops) || []) {
+      const item = window.HONSE_ITEMS[key];
+      if (!item) continue;
+      const p = posAt(g, d / world.lap, laneOffset(g, y));
+      const c = item.combo ? 5 : 4;
+      const bob = Math.sin(t * 5 + d) * 2;
+      const iw = Math.max(...item.cells.map((q) => q[0])) + 1;
+      const ih = Math.max(...item.cells.map((q) => q[1])) + 1;
+      for (const pass of [1, 0]) {
+        ctx.fillStyle = pass ? '#1b1b1b' : item.color;
+        for (const [cx, cy] of item.cells) ctx.fillRect(p.x + (cx - iw / 2) * c - pass * 2, p.y + (cy - ih / 2) * c + bob - pass * 2, c + pass * 4, c + pass * 4);
+      }
+    }
+    // Dead honses lie on their backs, under everyone else.
     runners.forEach((r, i) => {
       if (at[i].hp > 0) return;
       ctx.save();
@@ -530,29 +645,37 @@ function draw(now) {
       const p = at[i];
       if (p.hp <= 0) return;
       const moving = world.phase === 'racing' && p.d < world.lap * world.laps;
-      drawHonse(r, p.x, p.y, cell, n <= 16 ? r.name : '', t, moving);
-      drawHpBar(p.x, p.y + (r.h * cell) / 2 + 7, r.w * cell, p.hp / r.maxHp);
+      const st = (cur && cur.st && cur.st[i]) || [];
+      const size = st.includes('tiny') ? Math.max(2, cell / 2) : cell;
+      const shake = st.includes('caffeinated') ? Math.sin(t * 70 + i) * 2 : 0;
+      drawUnder(st, r, p.x, p.y, size, t);
+      ctx.globalAlpha = st.includes('haunted') ? 0.5 : 1;
+      drawHonse(r, p.x + shake, p.y, size, n <= 16 ? r.name : '', t, moving && !st.includes('dread') && !st.includes('nap'));
+      ctx.globalAlpha = 1;
+      drawOver(st, r, p.x, p.y, size, t);
+      drawHpBar(p.x, p.y + (r.h * size) / 2 + 7, r.w * size, p.hp / r.maxHp);
     });
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    pops = pops.filter((p) => now - p.at < (p.big ? 1400 : 700));
+    pops = pops.filter((p) => now - p.at < (p.big || p.combo ? 1400 : p.color === '#ffffff' ? 700 : 1100));
     for (const p of pops) {
       const age = now - p.at;
       const spot = at[p.i];
       if (!spot) continue;
-      ctx.font = `900 ${p.big ? 30 : 15}px "Arial Black", Impact, sans-serif`;
+      ctx.font = `900 ${p.big ? 30 : p.combo ? 22 : 15}px "Arial Black", Impact, sans-serif`;
       ctx.lineWidth = p.big ? 6 : 4;
       ctx.strokeStyle = '#1b1b1b';
-      ctx.strokeText(p.text, spot.x, spot.y - 22 - age / 40);
+      ctx.strokeText(p.text, spot.x, Math.max(16, spot.y - 22 - age / 40));
       ctx.fillStyle = p.color;
-      ctx.fillText(p.text, spot.x, spot.y - 22 - age / 40);
+      ctx.fillText(p.text, spot.x, Math.max(16, spot.y - 22 - age / 40));
     }
     const happy = runners.filter((r) => r.boost);
     if (world.phase === 'racing' && happy.length && cur && cur.t < 4) {
       drawHappy(g, happy);
     } else if (world.phase === 'racing') {
+      const alive = at.filter((p) => p.hp > 0).length;
       const lap = Math.min(world.laps, Math.floor(leader / world.lap) + 1);
-      infieldText(g, `LAP ${lap} / ${world.laps}`, `Race ${world.raceNo}`);
+      infieldText(g, `RACE ${world.raceNo}`, `${alive} of ${n} still alive${world.laps > 1 ? `. Lap ${lap} / ${world.laps}` : ''}`);
       const size = Math.min(18, g.rc * 0.09);
       ctx.font = `700 ${size}px system-ui, sans-serif`;
       feed.forEach((f, i) => {
