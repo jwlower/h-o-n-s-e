@@ -99,14 +99,32 @@ function enter(token, me) {
   state.me = me;
   state.tab = 'stable';
   localStorage.setItem(LS_CURRENT, token);
+  connectLive();
   render();
 }
 
 function switchProfile() {
   state.token = null;
   state.me = null;
+  state.world = null;
+  if (state.live) state.live.close();
+  state.live = null;
   localStorage.removeItem(LS_CURRENT);
   render();
+}
+
+// Live updates from the server: race status ('world') and our own profile
+// ('me', for example new shops after a race).
+function connectLive() {
+  if (state.live) state.live.close();
+  const live = new EventSource('/events?token=' + encodeURIComponent(state.token));
+  live.addEventListener('world', (e) => {
+    state.world = JSON.parse(e.data);
+    state.worldAt = Date.now();
+    render();
+  });
+  live.addEventListener('me', (e) => setMe(JSON.parse(e.data)));
+  state.live = live;
 }
 
 function forgetProfile(token) {
@@ -187,7 +205,7 @@ const TABS = [
   ['stable', 'Stable', true],
   ['honses', 'Honses', true],
   ['items', 'Items', true],
-  ['race', 'Race', false],
+  ['race', 'Race', true],
   ['deals', 'Deals', false],
   ['board', 'Board', false],
 ];
@@ -416,7 +434,7 @@ function itemStoreView() {
 
 function homeView() {
   const me = state.me;
-  const views = { stable: stableView, honses: honseStoreView, items: itemStoreView };
+  const views = { stable: stableView, honses: honseStoreView, items: itemStoreView, race: raceView };
   const body = (views[state.tab] || stableView)();
   return `
     <div class="screen">
@@ -472,6 +490,103 @@ function setMe(me) {
   render();
 }
 
+// ----- Race: status, sponsors, enter your honses -----
+
+function clock(ms) {
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// Time left on the world's countdown, counted down on this phone.
+function nextInMs() {
+  const w = state.world;
+  if (!w || w.nextInMs == null) return null;
+  return Math.max(0, w.nextInMs - (Date.now() - state.worldAt));
+}
+
+function raceStatus() {
+  const w = state.world;
+  if (!w) return 'Connecting...';
+  if (w.phase === 'racing') return 'RACING! Watch the big screen';
+  if (w.phase === 'results') return 'Results on the big screen';
+  const left = nextInMs();
+  if (left != null) return `Next race in <span data-countdown>${clock(left)}</span>`;
+  return 'Waiting for the host to start';
+}
+
+function raceView() {
+  const me = state.me;
+  const w = state.world;
+  const mine = w ? w.entries.filter((e) => e.playerId === me.id).map((e) => e.honseId) : [];
+  const open = w && w.phase === 'lobby';
+
+  const sponsors = w
+    ? w.sponsors
+        .map(
+          (s) => `
+          <div class="sponsor">
+            <div><b>${esc(s.goal)}</b><div class="muted">${esc(s.brand)}</div></div>
+            ${priceTag(s.payout)}
+          </div>`
+        )
+        .join('')
+    : '';
+
+  // How your honses did last race.
+  let last = '';
+  if (w && w.results && w.phase === 'lobby') {
+    const placed = w.results.filter((r) => me.honses.some((h) => h.id === r.id));
+    if (placed.length) last = `<p class="hint">Last race: ${placed.map((r) => `${esc(r.name)} #${r.place}`).join(', ')}</p>`;
+  }
+
+  let body;
+  if (!me.honses.length) {
+    body = empty('You need a honse to race.', `<button class="pink" data-act="tab" data-tab="honses">Buy a honse</button>`);
+  } else {
+    const sel = selected('race', me.honses.map((h) => h.id));
+    const h = me.honses.find((x) => x.id === sel);
+    const isIn = mine.includes(h.id);
+    const full = mine.length >= (w ? w.maxEntries : 2);
+    const button = isIn
+      ? `<button class="pink" data-act="leave" data-id="${esc(h.id)}" ${open && !state.busy ? '' : 'disabled'}>Pull out</button>`
+      : `<button class="lime" data-act="enter" data-id="${esc(h.id)}" ${open && !full && !state.busy ? '' : 'disabled'}>${full ? '2 max' : 'Enter'}</button>`;
+    body = `
+      <div class="panel-head"><h2>Your honses</h2><span class="muted">${mine.length} / ${w ? w.maxEntries : 2} entered</span></div>
+      ${strip('race', me.honses.map((x) => ({ id: x.id, thumb: honseArt(x, 30), badge: mine.includes(x.id) ? 'IN' : '' })), sel)}
+      <div class="enter-row">
+        <div class="enter-art">${honseArt(h, 56)}</div>
+        <div class="detail-info"><div class="name">${esc(h.name)}</div>
+          <div class="muted">${isIn ? 'Entered' : 'Not entered'}</div></div>
+        ${button}
+      </div>`;
+  }
+
+  return `
+    <section class="panel">
+      <div class="panel-head"><h2>Race ${w ? w.raceNo : ''}</h2></div>
+      <div class="race-status">${raceStatus()}</div>
+      <div class="sponsors"><div class="mini-title">Sponsors</div>${sponsors}</div>
+      ${body}
+      ${last}
+    </section>`;
+}
+
+async function enterRace(id, enterIt) {
+  state.busy = true;
+  render();
+  const r = await api(enterIt ? 'enter' : 'leave', { honseId: id });
+  state.busy = false;
+  render();
+  if (!r.ok) toast(r.error);
+}
+
+// Tick the countdown text without re-rendering the whole screen.
+setInterval(() => {
+  const el = document.querySelector('[data-countdown]');
+  const left = nextInMs();
+  if (el && left != null) el.textContent = clock(left);
+}, 500);
+
 function render() {
   app.innerHTML = state.me ? homeView() : pickView();
 }
@@ -501,6 +616,8 @@ app.addEventListener('click', (e) => {
     case 'buyHonse': return buyHonse(d.id);
     case 'buyItem': return buyItem(d.id);
     case 'reshuffle': return reshuffle();
+    case 'enter': return enterRace(d.id, true);
+    case 'leave': return enterRace(d.id, false);
   }
 });
 

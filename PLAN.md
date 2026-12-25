@@ -10,7 +10,7 @@ Each step ends with something you can open on a phone and check. I stop after ev
 | 3 | See your own 4-item shop, buy items, reshuffle for 1, 1, 2, 3, 5... carrots, see your inventory (about 20 items) | 1.5 hours |
 | 4 | Open a honse, place, rotate and remove items in its grid, see stats change | 2 hours |
 | 5 | Pet a honse, watch the happiness meter fill, trigger the 2 example combos | 1.5 hours |
-| 6 | Race tab: 5 minute timer, enter up to 2 honses, place bets, see the 3 sponsors. A temporary "fake race" button rolls random results so payouts, debt and crazy honses can be checked | 2 hours |
+| 6 | Race tab and big screen (done early): enter up to 2 honses, see sponsors and the timer; host starts races or runs auto mode; placeholder race on the track. Still to do: bets, payouts, debt and crazy honses | 2 hours |
 | 7 | Deals: trade honses and items, gift carrots, friend wall, sell items to the AI buyer, glue factory, email export and import | 2 to 3 hours |
 | 8 | Board: leaderboard and history | 45 minutes |
 

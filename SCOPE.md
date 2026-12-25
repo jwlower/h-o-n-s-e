@@ -7,11 +7,13 @@ Source material: `honse game art.bmp` and `main menus.txt`.
 ## 1. How it runs
 
 - One laptop runs the server (`node server.js`, no installs needed).
-- The big screen (TV or projector) opens `http://<laptop-ip>:3000/screen`.
-- Phones on the same Wi-Fi open `http://<laptop-ip>:3000`. The screen shows this URL in big text.
+- The big screen (TV or projector) opens `http://localhost/screen` on the laptop.
+- Phones on the same Wi-Fi open `http://honse.local` (the server announces that name itself). The laptop's IP address also works, for phones that can't resolve `.local`. The screen shows both.
 - Game data is saved to `data.json` on the laptop, so a restart keeps everyone's progress.
 - Up to 20 players. It should be a wonderful chaotic mess.
-- Races start on a 5 minute timer shown on the big screen and on phones. The race starts when the timer runs out, or earlier if every player has entered a honse. Players who have not entered by then miss that race.
+- The big screen is the host's control panel: every player's name and which honses they entered, the upcoming sponsors (with a button to show them big on the track), and the track.
+- The host starts a race whenever they like, or turns on auto mode: a number of races with a set time between them (default 5 minutes). The timer shows on the big screen and on phones.
+- In auto mode, when every player who is online has entered a honse, the timer drops to 10 seconds. Players who have not entered by then miss that race.
 
 ## 2. Profiles
 

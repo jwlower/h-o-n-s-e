@@ -7,10 +7,17 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { HONSE_ITEMS: ITEMS } = require('./public/items.js');
+const { startMdns } = require('./mdns.js');
 
-const PORT = Number(process.env.PORT) || 3000;
+// Port 80 gives phones the shortest address (http://honse.local). If 80 is
+// taken or not allowed, fall back to 3000. Set PORT to force one.
+const PORTS = process.env.PORT ? [Number(process.env.PORT)] : [80, 3000];
+const MDNS_NAME = 'honse.local';
+let port = null;
+let mdnsUp = false;
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DATA_FILE = path.join(__dirname, 'data.json');
+// HONSE_DATA lets a test run use its own file instead of the real one.
+const DATA_FILE = process.env.HONSE_DATA ? path.resolve(process.env.HONSE_DATA) : path.join(__dirname, 'data.json');
 const START_CARROTS = 15;
 const MAX_NAME = 20;
 
@@ -280,6 +287,254 @@ function honseFromBackup(raw) {
   };
 }
 
+// ---------- race night ----------
+// Phases: 'lobby' (entries open) -> 'racing' -> 'results' -> 'lobby'.
+// The host starts races by hand, or turns on auto mode: N races with a
+// timer between them. The race itself is a placeholder until the real
+// simulation (items, bumps, statuses) is built.
+
+const MAX_ENTRIES = 2; // per player per race
+const MIN_RUNNERS = 8; // AI honses fill up to this
+const RESULTS_MS = 12000;
+const EARLY_START_MS = 10000; // auto mode: everyone online has entered
+const DEFAULT_GAP_MS = 5 * 60 * 1000;
+const LAP = 100;
+const LAPS = 3;
+const TRACK_LEN = LAP * LAPS;
+const TICK_MS = 50;
+
+const SPONSOR_BRANDS = [
+  'NotCoke Soda', 'Hydrox Knockoff Cookies', 'Glue Co.', 'Big Carrot', 'Stable Genius LLC',
+  'Lofi Playlist Radio', 'Melted Tuna Inc.', 'The Snail', 'Zorthoth Amulets', 'Wax Wings Air',
+  'Pig and Grease', 'Certificate of Completion Co.', 'Bowl of Worms', 'Special Soap',
+];
+const SPONSOR_GOALS = [
+  'First to finish',
+  'Second to last',
+  'Dead last',
+  'Exactly third place',
+  'Killingest honse',
+  'First honse to die',
+  'Last honse standing',
+  'First honse to become depressed',
+  'Most bumped honse',
+];
+
+function rollSponsors() {
+  const goals = [...SPONSOR_GOALS].sort(() => Math.random() - 0.5).slice(0, 3);
+  const brands = [...SPONSOR_BRANDS].sort(() => Math.random() - 0.5);
+  return goals.map((goal, i) => ({ brand: brands[i], goal, payout: randInt(-1, 20) }));
+}
+
+const game = {
+  phase: 'lobby',
+  raceNo: 1,
+  entries: [], // { honseId, playerId }
+  sponsors: rollSponsors(),
+  auto: { on: false, left: 0, gapMs: DEFAULT_GAP_MS },
+  nextAt: null, // when the next race starts (auto mode)
+  race: null, // { runners, t }
+  results: null, // last race's finishing order
+  resultsUntil: null,
+};
+
+// ----- live updates (Server-Sent Events) -----
+
+const clients = new Set(); // { res, playerId, host }
+
+function sseSend(res, event, data) {
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function onlinePlayerIds() {
+  const ids = new Set();
+  for (const c of clients) if (c.playerId) ids.add(c.playerId);
+  return ids;
+}
+
+function runnerInfo(r) {
+  return { id: r.id, name: r.name, w: r.w, h: r.h, color: r.color, owner: r.owner, ai: r.ai };
+}
+
+function worldState() {
+  const now = Date.now();
+  const online = onlinePlayerIds();
+  const entered = {};
+  for (const e of game.entries) entered[e.playerId] = (entered[e.playerId] || 0) + 1;
+  return {
+    phase: game.phase,
+    raceNo: game.raceNo,
+    maxEntries: MAX_ENTRIES,
+    minRunners: MIN_RUNNERS,
+    lap: LAP,
+    laps: LAPS,
+    auto: { on: game.auto.on, left: game.auto.left, gapMin: game.auto.gapMs / 60000 },
+    nextInMs: game.nextAt ? Math.max(0, game.nextAt - now) : null,
+    resultsInMs: game.resultsUntil ? Math.max(0, game.resultsUntil - now) : null,
+    sponsors: game.sponsors,
+    entries: game.entries
+      .map((e) => {
+        const h = db.honses[e.honseId];
+        const p = db.players[e.playerId];
+        if (!h || !p) return null;
+        return { honseId: h.id, name: h.name, w: h.w, h: h.h, color: h.color, playerId: p.id, playerName: p.name };
+      })
+      .filter(Boolean),
+    players: Object.values(db.players)
+      .map((p) => ({ id: p.id, name: p.name, online: online.has(p.id), entered: entered[p.id] || 0 }))
+      .sort((a, b) => b.online - a.online || a.name.localeCompare(b.name)),
+    runners: game.race ? game.race.runners.map(runnerInfo) : null,
+    results: game.results,
+    urls: siteUrls(),
+  };
+}
+
+function broadcastWorld() {
+  const world = worldState();
+  for (const c of clients) sseSend(c.res, 'world', world);
+}
+
+function pushMe(playerId) {
+  const p = db.players[playerId];
+  if (!p) return;
+  const me = publicMe(p);
+  for (const c of clients) if (c.playerId === playerId) sseSend(c.res, 'me', me);
+}
+
+function handleEvents(req, res, query) {
+  const p = byToken(query.get('token'));
+  const host = query.get('host') === '1';
+  if (!p && !host) {
+    res.writeHead(401);
+    return res.end();
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-store',
+    Connection: 'keep-alive',
+  });
+  res.write('retry: 2000\n\n');
+  const client = { res, playerId: p ? p.id : null, host };
+  clients.add(client);
+  req.on('close', () => {
+    clients.delete(client);
+    broadcastWorld(); // online list changed
+  });
+  broadcastWorld();
+  if (p) sseSend(res, 'me', publicMe(p));
+}
+
+setInterval(() => {
+  for (const c of clients) c.res.write(': ping\n\n');
+}, 25000);
+
+// ----- the race (placeholder) -----
+
+function startRace() {
+  if (game.phase !== 'lobby') return;
+  const runners = [];
+  for (const e of game.entries) {
+    const h = db.honses[e.honseId];
+    const p = db.players[e.playerId];
+    if (h && p) runners.push({ ...h, owner: p.name, ownerId: p.id, ai: false });
+  }
+  while (runners.length < MIN_RUNNERS) runners.push({ ...rollHonse(), owner: 'AI', ai: true });
+  for (const r of runners) {
+    r.d = 0;
+    r.v = 0;
+    r.jit = rand(0.8, 1.2);
+    r.place = null;
+  }
+  game.race = { runners, t: 0, finished: 0, frame: 0 };
+  game.phase = 'racing';
+  game.nextAt = null;
+  if (game.auto.on) game.auto.left = Math.max(0, game.auto.left - 1);
+  console.log(`Race ${game.raceNo} started with ${runners.length} honses`);
+  broadcastWorld();
+}
+
+function stepRace(dt) {
+  const race = game.race;
+  race.t += dt;
+  for (const r of race.runners) {
+    if (r.place) continue;
+    // Chaos: every honse's mood swings all the time.
+    if (Math.random() < dt * 0.8) r.jit = rand(0.55, 1.45);
+    const target = (5 + r.base.fast * 0.5) * r.jit;
+    const accel = 2 + r.base.shoe * 0.5;
+    r.v = r.v < target ? Math.min(target, r.v + accel * dt) : Math.max(target, r.v - 4 * dt);
+    r.d += r.v * dt;
+    if (r.d >= TRACK_LEN) {
+      r.d = TRACK_LEN;
+      r.place = ++race.finished;
+    }
+  }
+  // Ends when everyone is home, or after 75 seconds (stragglers ranked by distance).
+  if (race.finished === race.runners.length || race.t > 75) finishRace();
+}
+
+function raceFrame() {
+  return { t: game.race.t, d: game.race.runners.map((r) => Math.round(r.d * 10) / 10) };
+}
+
+function finishRace() {
+  const race = game.race;
+  const order = [...race.runners].sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || b.d - a.d);
+  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r) }));
+  game.phase = 'results';
+  game.resultsUntil = Date.now() + RESULTS_MS;
+  console.log(`Race ${game.raceNo} won by ${order[0].name} (${order[0].owner})`);
+  for (const c of clients) if (c.host) sseSend(c.res, 'frame', raceFrame());
+  broadcastWorld();
+}
+
+// After the results screen: new race number, sponsors and shops.
+function endResults() {
+  game.phase = 'lobby';
+  game.race = null;
+  game.resultsUntil = null;
+  game.raceNo += 1;
+  db.raceNo = game.raceNo;
+  game.entries = [];
+  game.sponsors = rollSponsors();
+  for (const p of Object.values(db.players)) {
+    p.shop = [];
+    fillHonseShop(p);
+    rollItemShop(p);
+    p.reshuffles = 0;
+  }
+  save();
+  if (game.auto.on && game.auto.left > 0) game.nextAt = Date.now() + game.auto.gapMs;
+  else {
+    game.auto.on = false;
+    game.nextAt = null;
+  }
+  broadcastWorld();
+  for (const id of onlinePlayerIds()) pushMe(id);
+}
+
+setInterval(() => {
+  const now = Date.now();
+  if (game.phase === 'lobby' && game.auto.on && game.nextAt) {
+    // Everyone online has a honse in: don't make them wait the full timer.
+    const online = onlinePlayerIds();
+    const enteredIds = new Set(game.entries.map((e) => e.playerId));
+    if (online.size && [...online].every((id) => enteredIds.has(id)) && game.nextAt - now > EARLY_START_MS) {
+      game.nextAt = now + EARLY_START_MS;
+      broadcastWorld();
+    }
+    if (now >= game.nextAt) startRace();
+  } else if (game.phase === 'racing') {
+    stepRace(TICK_MS / 1000);
+    if (game.phase === 'racing' && ++game.race.frame % 2 === 0) {
+      const frame = raceFrame();
+      for (const c of clients) if (c.host) sseSend(c.res, 'frame', frame);
+    }
+  } else if (game.phase === 'results' && now >= game.resultsUntil) {
+    endResults();
+  }
+}, TICK_MS);
+
 // ---------- API ----------
 
 const actions = {
@@ -386,6 +641,60 @@ const actions = {
     save();
     return { me: publicMe(p), paid: cost };
   },
+
+  // { token, honseId } -> enter a honse in the next race.
+  enter(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    if (game.phase !== 'lobby') return { error: 'Entries open again after this race' };
+    if (!p.honses.includes(body.honseId)) return { error: 'That is not your honse' };
+    if (game.entries.some((e) => e.honseId === body.honseId)) return { error: 'Already entered' };
+    if (game.entries.filter((e) => e.playerId === p.id).length >= MAX_ENTRIES) {
+      return { error: `${MAX_ENTRIES} honses per race max` };
+    }
+    game.entries.push({ honseId: body.honseId, playerId: p.id });
+    broadcastWorld();
+    return {};
+  },
+
+  // { token, honseId } -> pull a honse out of the next race.
+  leave(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    if (game.phase !== 'lobby') return { error: 'Too late, the race is on' };
+    const before = game.entries.length;
+    game.entries = game.entries.filter((e) => !(e.honseId === body.honseId && e.playerId === p.id));
+    if (game.entries.length === before) return { error: 'That honse was not entered' };
+    broadcastWorld();
+    return {};
+  },
+
+  // ----- host (big screen) controls -----
+
+  hostStart() {
+    if (game.phase !== 'lobby') return { error: 'A race is already on' };
+    startRace();
+    return {};
+  },
+
+  // { races, minutes } -> run this many races with this long between them.
+  hostAuto(body) {
+    const races = clamp(Math.round(Number(body.races)) || 0, 1, 99);
+    const minutes = clamp(Number(body.minutes) || 0, 0.25, 60);
+    game.auto = { on: true, left: races, gapMs: Math.round(minutes * 60000) };
+    if (game.phase === 'lobby') game.nextAt = Date.now() + game.auto.gapMs;
+    console.log(`Auto mode: ${races} races, ${minutes} min apart`);
+    broadcastWorld();
+    return {};
+  },
+
+  hostStop() {
+    game.auto.on = false;
+    game.auto.left = 0;
+    game.nextAt = null;
+    broadcastWorld();
+    return {};
+  },
 };
 
 function readBody(req) {
@@ -472,17 +781,48 @@ function lanAddresses() {
   return out;
 }
 
+function siteUrl(hostName) {
+  return port === 80 ? `http://${hostName}` : `http://${hostName}:${port}`;
+}
+
+// Addresses phones can use, nicest first.
+function siteUrls() {
+  const ips = lanAddresses().map(siteUrl);
+  return mdnsUp ? [siteUrl(MDNS_NAME), ...ips] : ips;
+}
+
 loadDb();
+game.raceNo = db.raceNo || 1;
 
 const server = http.createServer((req, res) => {
-  const urlPath = new URL(req.url, 'http://x').pathname;
+  const url = new URL(req.url, 'http://x');
+  const urlPath = url.pathname;
   if (urlPath.startsWith('/api/')) return handleApi(req, res, urlPath.slice(5));
+  if (urlPath === '/events') return handleEvents(req, res, url.searchParams);
+  if (urlPath === '/screen' || urlPath === '/screen/') return serveStatic(req, res, '/screen.html');
   serveStatic(req, res, urlPath);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('\n  H O N S E is running\n');
-  console.log(`  This laptop:  http://localhost:${PORT}`);
-  for (const ip of lanAddresses()) console.log(`  Phones:       http://${ip}:${PORT}`);
-  console.log(`\n  ${Object.keys(db.players).length} profile(s) loaded from data.json\n`);
-});
+function listen(i) {
+  const tryPort = PORTS[i];
+  server.once('error', (err) => {
+    if ((err.code === 'EADDRINUSE' || err.code === 'EACCES') && i + 1 < PORTS.length) return listen(i + 1);
+    console.error(`Could not start on port ${tryPort}: ${err.message}`);
+    process.exit(1);
+  });
+  server.listen(tryPort, '0.0.0.0', () => {
+    port = tryPort;
+    const mdns = startMdns(MDNS_NAME, lanAddresses);
+    mdns.once('listening', () => {
+      mdnsUp = true;
+      broadcastWorld();
+    });
+    console.log('\n  H O N S E is running\n');
+    console.log(`  Phones:       ${siteUrl(MDNS_NAME)}  (iPhones, most laptops)`);
+    for (const ip of lanAddresses()) console.log(`  or:           ${siteUrl(ip)}`);
+    console.log(`  Big screen:   ${siteUrl('localhost')}/screen`);
+    console.log(`\n  ${Object.keys(db.players).length} profile(s) loaded from data.json\n`);
+  });
+}
+
+listen(0);

@@ -504,6 +504,50 @@ nav.tabs button:disabled { opacity: 0.35; }
   font-style: italic;
 }
 
+/* ---------- race tab ---------- */
+
+.race-status {
+  font: 900 17px var(--chunky);
+  text-align: center;
+  background: var(--ink);
+  color: var(--bg);
+  padding: 8px;
+}
+
+.mini-title {
+  font: 900 12px var(--chunky);
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.sponsor {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 2px dashed rgba(0, 0, 0, 0.15);
+  font-size: 13px;
+  line-height: 1.15;
+}
+
+.sponsor .muted { font-size: 11px; }
+.sponsor .price { font-size: 15px; }
+
+.enter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.enter-art {
+  flex: 0 0 64px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* ---------- empty states ---------- */
 
 .empty {

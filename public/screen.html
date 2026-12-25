@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>H O N S E - Big Screen</title>
+  <link rel="stylesheet" href="/screen.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo"><span>H</span><span>O</span><span>N</span><span>S</span><span>E</span></div>
+    <button class="qr" id="qr" title="Show big QR code"></button>
+    <div class="join">Join on your phone: <b id="joinUrl">...</b><div class="alt" id="joinAlt"></div></div>
+    <div class="status" id="status">Connecting...</div>
+  </header>
+
+  <main>
+    <section class="track-wrap">
+      <canvas id="track"></canvas>
+      <div class="overlay" id="overlay" hidden></div>
+    </section>
+
+    <aside>
+      <section class="box controls">
+        <h2>Host</h2>
+        <button id="startBtn" class="lime wide">Start race now</button>
+        <div class="auto">
+          <label>Races <input id="autoRaces" type="number" min="1" max="99" value="5"></label>
+          <label>Minutes between <input id="autoMinutes" type="number" min="0.25" max="60" step="0.25" value="5"></label>
+        </div>
+        <div class="row">
+          <button id="autoBtn" class="pink">Start auto</button>
+          <button id="stopBtn" class="ghost">Stop auto</button>
+        </div>
+        <div class="auto-status" id="autoStatus"></div>
+      </section>
+
+      <section class="box">
+        <div class="head">
+          <h2>Up next: sponsors</h2>
+          <button id="showSponsorsBtn" class="small">Show</button>
+        </div>
+        <div id="sponsors"></div>
+      </section>
+
+      <section class="box players">
+        <div class="head">
+          <h2>Players</h2>
+          <span class="muted" id="playerCount"></span>
+        </div>
+        <div id="players"></div>
+      </section>
+    </aside>
+  </main>
+
+  <script src="/vendor/qrcode.js"></script>
+  <script src="/screen.js"></script>
+</body>
+</html>

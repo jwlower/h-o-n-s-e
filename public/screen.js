@@ -1,0 +1,409 @@
+'use strict';
+// H O N S E big screen: host controls, players, sponsors and the track.
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('track');
+const ctx = canvas.getContext('2d');
+
+let world = null;
+let worldAt = 0;
+let frames = { prev: null, cur: null }; // race positions, interpolated between
+let showSponsors = false;
+let showQr = false;
+let qrFor = null; // the address the QR code currently shows
+
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+function clock(ms) {
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function nextInMs() {
+  if (!world || world.nextInMs == null) return null;
+  return Math.max(0, world.nextInMs - (Date.now() - worldAt));
+}
+
+// ---------- server ----------
+
+async function host(action, body = {}) {
+  try {
+    const res = await fetch('/api/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const r = await res.json();
+    if (!r.ok) alert(r.error);
+  } catch {
+    alert("Can't reach the server");
+  }
+}
+
+const live = new EventSource('/events?host=1');
+live.addEventListener('world', (e) => {
+  const prevPhase = world && world.phase;
+  world = JSON.parse(e.data);
+  worldAt = Date.now();
+  if (world.phase === 'racing' && prevPhase !== 'racing') {
+    frames = { prev: null, cur: null };
+    showSponsors = false;
+    showQr = false;
+  }
+  renderPanels();
+});
+live.addEventListener('frame', (e) => {
+  frames.prev = frames.cur;
+  frames.cur = { ...JSON.parse(e.data), at: performance.now() };
+});
+live.addEventListener('error', () => {
+  $('status').textContent = 'Reconnecting...';
+});
+
+// ---------- side panels ----------
+
+function payout(n) {
+  return `<span class="payout ${n < 0 ? 'neg' : ''}">${n > 0 ? '+' : ''}${n}</span>`;
+}
+
+function statusText() {
+  if (!world) return 'Connecting...';
+  if (world.phase === 'racing') return `Race ${world.raceNo}: GO!`;
+  if (world.phase === 'results') return `Race ${world.raceNo}: results`;
+  const left = nextInMs();
+  return left != null ? `Race ${world.raceNo} in ${clock(left)}` : `Race ${world.raceNo}: entries open`;
+}
+
+function renderPanels() {
+  if (!world) return;
+  $('joinUrl').textContent = world.urls[0] || 'no network found';
+  // QR code for the IP address: works on every phone, including Androids
+  // that can't open honse.local.
+  const ipUrl = world.urls.find((u) => !u.includes('.local')) || world.urls[0];
+  if (ipUrl && ipUrl !== qrFor) {
+    qrFor = ipUrl;
+    $('qr').innerHTML = qrSvg(ipUrl);
+  }
+  $('joinAlt').textContent = world.urls.length > 1 ? `or ${world.urls.slice(1).join(' or ')}` : '';
+  $('status').textContent = statusText();
+
+  $('startBtn').disabled = world.phase !== 'lobby';
+  $('stopBtn').disabled = !world.auto.on;
+  $('autoStatus').textContent = world.auto.on
+    ? `Auto on: ${world.auto.left} race${world.auto.left === 1 ? '' : 's'} to go, ${world.auto.gapMin} min apart`
+    : 'Auto off: start races by hand';
+
+  $('sponsors').innerHTML = world.sponsors
+    .map((s) => `<div class="sponsor"><div><b>${esc(s.goal)}</b><div class="muted">${esc(s.brand)}</div></div>${payout(s.payout)}</div>`)
+    .join('');
+  $('showSponsorsBtn').textContent = showSponsors ? 'Hide' : 'Show';
+
+  // Every player, with the honses they've entered for the next race.
+  const byPlayer = {};
+  for (const e of world.entries) (byPlayer[e.playerId] = byPlayer[e.playerId] || []).push(e);
+  const online = world.players.filter((p) => p.online).length;
+  $('playerCount').textContent = `${online} online, ${world.entries.length} honses entered`;
+  // Try roomier layouts first and fall back until the list fits the box.
+  const box = document.querySelector('.box.players');
+  const list = $('players');
+  for (const mode of ['full', 'two', 'compact']) {
+    list.className = mode;
+    list.innerHTML = world.players
+      .map((p) => {
+        const mine = byPlayer[p.id] || [];
+        let entered;
+        if (mode === 'compact') entered = mine.map((e) => `<span class="honse-chip" style="background:${esc(e.color)}"></span>`).join('') || '-';
+        else
+          entered = mine.length
+            ? mine.map((e) => `<span class="honse-chip" style="background:${esc(e.color)}"></span>${esc(e.name)}`).join(', ')
+            : '<span class="muted">not entered</span>';
+        return `<div class="player ${p.online ? 'online' : 'offline'}"><span class="dot"></span><span class="pname">${esc(p.name)}</span><span class="entered">${entered}</span></div>`;
+      })
+      .join('') || '<p class="muted">Nobody yet. Join on your phone!</p>';
+    if (box.scrollHeight <= box.clientHeight + 1) break;
+  }
+
+  renderOverlay();
+}
+
+function qrSvg(text) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+}
+
+function renderOverlay() {
+  const el = $('overlay');
+  if (showQr && qrFor) {
+    el.innerHTML = `<div class="card qr-card"><h1>Scan to join</h1>${qrSvg(qrFor)}<div class="qr-url">${esc(qrFor)}</div></div>`;
+    el.hidden = false;
+  } else if (world.phase === 'results' && world.results) {
+    const rows = world.results
+      .slice(0, 10)
+      .map(
+        (r) => `
+        <div class="result ${r.place === 1 ? 'first' : ''}">
+          <span class="place">#${r.place}</span>
+          <span class="honse-chip" style="background:${esc(r.color)}"></span>${esc(r.name)}
+          <span class="who">${r.ai ? 'AI' : esc(r.owner)}</span>
+        </div>`
+      )
+      .join('');
+    el.innerHTML = `<div class="card"><h1>Race ${world.raceNo} results</h1>${rows}</div>`;
+    el.hidden = false;
+  } else if (showSponsors && world.phase === 'lobby') {
+    const rows = world.sponsors
+      .map((s) => `<div class="big-sponsor"><div><b>${esc(s.goal)}</b><span class="muted">${esc(s.brand)}</span></div>${payout(s.payout)}</div>`)
+      .join('');
+    el.innerHTML = `<div class="card"><h1>Race ${world.raceNo} sponsors</h1>${rows}</div>`;
+    el.hidden = false;
+  } else {
+    el.hidden = true;
+  }
+}
+
+$('qr').onclick = () => {
+  showQr = !showQr;
+  renderPanels();
+};
+$('startBtn').onclick = () => host('hostStart');
+$('autoBtn').onclick = () => host('hostAuto', { races: $('autoRaces').value, minutes: $('autoMinutes').value });
+$('stopBtn').onclick = () => host('hostStop');
+$('showSponsorsBtn').onclick = () => {
+  showSponsors = !showSponsors;
+  renderPanels();
+};
+
+// Countdown text ticks on its own.
+setInterval(() => {
+  if (world) $('status').textContent = statusText();
+}, 250);
+
+// ---------- track ----------
+
+// A stadium-shaped track. frac 0 is the start/finish line at the left end
+// of the top straight; honses run clockwise.
+function geometry(count) {
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
+  const m = 20;
+  const r = (H - 2 * m) / 2;
+  const a = Math.max(0, (W - 2 * m) / 2 - r);
+  const band = Math.min(r * 0.5, Math.max(70, count * 6));
+  const rc = r - band / 2; // centre line of the track
+  return { W, H, cx: W / 2, cy: H / 2, a, band, rc, P: 4 * a + 2 * Math.PI * rc };
+}
+
+function posAt(g, frac, off) {
+  const R = g.rc + off;
+  let L = (((frac % 1) + 1) % 1) * g.P;
+  if (L < 2 * g.a) return { x: g.cx - g.a + L, y: g.cy - R };
+  L -= 2 * g.a;
+  const arc = Math.PI * g.rc;
+  if (L < arc) {
+    const th = -Math.PI / 2 + (L / arc) * Math.PI;
+    return { x: g.cx + g.a + R * Math.cos(th), y: g.cy + R * Math.sin(th) };
+  }
+  L -= arc;
+  if (L < 2 * g.a) return { x: g.cx + g.a - L, y: g.cy + R };
+  L -= 2 * g.a;
+  const th = Math.PI / 2 + (L / arc) * Math.PI;
+  return { x: g.cx - g.a + R * Math.cos(th), y: g.cy + R * Math.sin(th) };
+}
+
+function stadiumPath(g, R) {
+  ctx.beginPath();
+  ctx.moveTo(g.cx - g.a, g.cy - R);
+  ctx.lineTo(g.cx + g.a, g.cy - R);
+  ctx.arc(g.cx + g.a, g.cy, R, -Math.PI / 2, Math.PI / 2);
+  ctx.lineTo(g.cx - g.a, g.cy + R);
+  ctx.arc(g.cx - g.a, g.cy, R, Math.PI / 2, (3 * Math.PI) / 2);
+  ctx.closePath();
+}
+
+function drawTrack(g, lanes) {
+  // Black edges, sand surface.
+  stadiumPath(g, g.rc);
+  ctx.lineWidth = g.band + 8;
+  ctx.strokeStyle = '#1b1b1b';
+  ctx.stroke();
+  ctx.lineWidth = g.band;
+  ctx.strokeStyle = '#f0c27b';
+  ctx.stroke();
+
+  // Lane lines for small fields.
+  if (lanes > 1 && lanes <= 10) {
+    ctx.setLineDash([10, 12]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    for (let i = 1; i < lanes; i++) {
+      stadiumPath(g, g.rc - g.band / 2 + (g.band * i) / lanes);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // Checkered start/finish line.
+  const x = g.cx - g.a;
+  const top = g.cy - g.rc - g.band / 2;
+  const sq = 8;
+  for (let y = 0; y < g.band; y += sq) {
+    for (let c = 0; c < 2; c++) {
+      ctx.fillStyle = (Math.floor(y / sq) + c) % 2 ? '#1b1b1b' : '#ffffff';
+      ctx.fillRect(x - sq + c * sq, top + y, sq, Math.min(sq, g.band - y));
+    }
+  }
+}
+
+function laneOffset(g, i, n) {
+  return -g.band / 2 + (g.band * (i + 0.5)) / n;
+}
+
+function drawHonse(h, x, y, cell, label, t, moving) {
+  const w = h.w * cell;
+  const hh = h.h * cell;
+  const left = Math.round(x - w / 2);
+  const top = Math.round(y - hh / 2);
+  // Legs, trotting when moving.
+  const step = moving ? Math.sin(t * 18 + x) * 2 : 0;
+  ctx.fillStyle = '#1b1b1b';
+  ctx.fillRect(left + 1, top + hh, 3, 4 + step);
+  ctx.fillRect(left + w - 4, top + hh, 3, 4 - step);
+  // Body.
+  ctx.fillStyle = h.color;
+  ctx.fillRect(left, top, w, hh);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#1b1b1b';
+  ctx.strokeRect(left, top, w, hh);
+  if (Math.min(w, hh) >= 12) {
+    ctx.fillStyle = '#1b1b1b';
+    ctx.font = `900 ${Math.floor(Math.min(w, hh) * 0.75)}px "Arial Black", Impact, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('H', x, top + hh / 2 + 1);
+  }
+  if (label) {
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffffff';
+    ctx.strokeText(label, x, top - 3);
+    ctx.fillStyle = '#1b1b1b';
+    ctx.fillText(label, x, top - 3);
+  }
+}
+
+function infieldText(g, big, small) {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(27,27,27,0.85)';
+  ctx.font = `900 ${Math.min(64, g.rc * 0.35)}px "Arial Black", Impact, sans-serif`;
+  ctx.fillText(big, g.cx, g.cy - 14);
+  if (small) {
+    ctx.font = `700 ${Math.min(24, g.rc * 0.14)}px system-ui, sans-serif`;
+    ctx.fillText(small, g.cx, g.cy + Math.min(40, g.rc * 0.25));
+  }
+}
+
+// Before a race: entered honses wait in the infield, each with its name.
+function drawPaddock(g, list, t) {
+  const inner = g.rc - g.band / 2;
+  const boxW = 2 * g.a + inner * 1.3;
+  const boxH = inner * 1.45;
+  const top = g.cy - boxH / 2;
+  const fill = Math.max(0, world.minRunners - list.length);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = 'rgba(27,27,27,0.85)';
+  const titleSize = Math.min(56, boxH * 0.16);
+  ctx.font = `900 ${titleSize}px "Arial Black", Impact, sans-serif`;
+  ctx.fillText(`RACE ${world.raceNo}`, g.cx, top);
+  ctx.font = `700 ${Math.min(20, boxH * 0.06)}px system-ui, sans-serif`;
+  const sub = list.length
+    ? `${list.length} entered${fill ? `, ${fill} AI honse${fill === 1 ? '' : 's'} will fill in` : ''}`
+    : 'Waiting for honses. Enter yours on your phone!';
+  ctx.fillText(sub, g.cx, top + titleSize + 4);
+  if (!list.length) return;
+
+  const gridTop = top + titleSize + 34;
+  const gridH = boxH - (gridTop - top);
+  const cols = Math.min(list.length, Math.max(1, Math.round(Math.sqrt((list.length * boxW) / gridH))));
+  const rows = Math.ceil(list.length / cols);
+  const cw = boxW / cols;
+  const ch = gridH / rows;
+  const cell = Math.max(3, Math.min(10, Math.floor(Math.min(cw / 8, (ch - 18) / 6))));
+  const nameSize = Math.max(10, Math.min(15, ch * 0.18));
+  list.forEach((e, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = g.cx - boxW / 2 + cw * (col + 0.5);
+    const y = gridTop + ch * row + (ch - nameSize - 6) / 2;
+    drawHonse(e, x, y + Math.sin(t * 2 + i) * 2, cell, '', t, false);
+    ctx.font = `700 ${nameSize}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#1b1b1b';
+    const label = `${e.name} (${e.playerName})`;
+    ctx.fillText(fitText(label, cw - 8), x, y + (e.h * cell) / 2 + 8);
+  });
+}
+
+function fitText(text, maxW) {
+  if (ctx.measureText(text).width <= maxW) return text;
+  let s = text;
+  while (s.length > 3 && ctx.measureText(s + '...').width > maxW) s = s.slice(0, -1);
+  return s + '...';
+}
+
+function cellSize(n) {
+  return n <= 8 ? 7 : n <= 16 ? 5 : 4;
+}
+
+function draw(now) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth;
+  const H = canvas.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const t = now / 1000;
+
+  if (!world) return requestAnimationFrame(draw);
+
+  if (world.phase === 'lobby') {
+    const g = geometry(8);
+    drawTrack(g, 8);
+    drawPaddock(g, world.entries, t);
+  } else if (world.runners) {
+    const runners = world.runners;
+    const n = runners.length;
+    const g = geometry(n);
+    drawTrack(g, n);
+    const cell = cellSize(n);
+    const { prev, cur } = frames;
+    const alpha = cur ? Math.min(1, (now - cur.at) / 100) : 0;
+    let leader = 0;
+    runners.forEach((r, i) => {
+      let d = 0;
+      if (cur) d = prev ? prev.d[i] + (cur.d[i] - prev.d[i]) * alpha : cur.d[i];
+      leader = Math.max(leader, d);
+      const p = posAt(g, d / world.lap, laneOffset(g, i, n));
+      const moving = world.phase === 'racing' && d < world.lap * world.laps;
+      drawHonse(r, p.x, p.y, cell, n <= 16 ? r.name : '', t, moving);
+    });
+    if (world.phase === 'racing') {
+      const lap = Math.min(world.laps, Math.floor(leader / world.lap) + 1);
+      infieldText(g, `LAP ${lap} / ${world.laps}`, `Race ${world.raceNo}`);
+    }
+  }
+  requestAnimationFrame(draw);
+}
+
+requestAnimationFrame(draw);
