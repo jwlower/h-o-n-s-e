@@ -3,3 +3,4 @@ data.json.tmp
 data.broken-*.json
 node_modules/
 .vs/
+Claude outputs/
