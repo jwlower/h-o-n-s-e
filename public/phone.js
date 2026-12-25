@@ -16,6 +16,14 @@ const state = {
   editing: null, // id of the honse open in the item editor
   petting: null, // id of the honse open in the pet zone
   raceMode: 'enter', // 'enter' or 'bet'
+  deal: null, // open deals screen
+  tradeKind: 'honse',
+  dealTo: null, // player id for trades and gifts
+  dealPrice: 5,
+  giftAmt: 1,
+  offerIdx: 0,
+  emailed: null, // { name, code } of the honse just emailed
+  importCode: '',
   betCall: 'win',
   betAmount: 1,
   editItem: null, // item key picked in the editor
@@ -222,7 +230,7 @@ const TABS = [
   ['honses', 'Honses', true],
   ['items', 'Items', true],
   ['race', 'Race', true],
-  ['deals', 'Deals', false],
+  ['deals', 'Deals', true],
   ['board', 'Board', false],
 ];
 
@@ -605,7 +613,7 @@ function itemStoreView() {
 
 function homeView() {
   const me = state.me;
-  const views = { stable: stableView, honses: honseStoreView, items: itemStoreView, race: raceView };
+  const views = { stable: stableView, honses: honseStoreView, items: itemStoreView, race: raceView, deals: dealsView };
   let body;
   if (state.tab === 'stable' && state.editing) body = editorView();
   else if (state.tab === 'stable' && state.petting) body = petView();
@@ -621,7 +629,9 @@ function homeView() {
       <nav class="tabs">
         ${TABS.map(
           ([key, label, built]) =>
-            `<button class="${state.tab === key ? 'on' : ''}" data-act="tab" data-tab="${key}" ${built ? '' : 'disabled'}>${label}</button>`
+            `<button class="${state.tab === key ? 'on' : ''}" data-act="tab" data-tab="${key}" ${built ? '' : 'disabled'}>${label}${
+              key === 'deals' && (me.offersIn || []).length ? `<span class="dot">${me.offersIn.length}</span>` : ''
+            }</button>`
         ).join('')}
       </nav>
     </div>`;
@@ -662,6 +672,276 @@ function setMe(me) {
   state.me = me;
   cacheMe(state.token, me);
   render();
+}
+
+// ----- Deals: trade, gift, sell, glue, email, import, friend wall -----
+
+const DEALS = [
+  ['trade', 'Trade'],
+  ['gift', 'Gift carrots'],
+  ['sell', 'Sell items'],
+  ['glue', 'Glue factory'],
+  ['email', 'Email a honse'],
+  ['import', 'Import a honse'],
+  ['out', 'Your offers'],
+  ['wall', 'Friend wall'],
+];
+
+// Same formulas as the server, so the button can show the price.
+const sellPrice = (key) => Math.max(0, Math.floor(ITEMS[key].price / 2));
+function gluePrice(h) {
+  const statSum = STATS.reduce((sum, [s]) => sum + (h.base[s] || 0), 0);
+  return Math.max(1, Math.round(h.w * h.h * 0.5 + statSum * 0.3));
+}
+
+function otherPlayers() {
+  return ((state.world && state.world.players) || []).filter((p) => p.id !== state.me.id);
+}
+
+function playerSelect() {
+  const others = otherPlayers();
+  if (!others.length) return `<p class="hint">Nobody else is here yet.</p>`;
+  if (!others.some((p) => p.id === state.dealTo)) state.dealTo = others[0].id;
+  return `<select data-bind="dealTo">${others
+    .map((p) => `<option value="${esc(p.id)}" ${p.id === state.dealTo ? 'selected' : ''}>${esc(p.name)}${p.online ? '' : ' (away)'}</option>`)
+    .join('')}</select>`;
+}
+
+function numberRow(label, key, min, max) {
+  const v = state[key];
+  return `
+    <div class="num-row">
+      <span class="mini-title">${label}</span>
+      <button data-act="dealNum" data-key="${key}" data-dir="-1" ${v <= min ? 'disabled' : ''}>-</button>
+      <input type="number" inputmode="numeric" data-bind="${key}" value="${v}" min="${min}" max="${max}">
+      <button data-act="dealNum" data-key="${key}" data-dir="1" ${v >= max ? 'disabled' : ''}>+</button>
+    </div>`;
+}
+
+function dealHead(title) {
+  return `<div class="editor-head"><button class="ghost small" data-act="dealBack">Back</button><div class="name">${title}</div></div>`;
+}
+
+function offerThing(o, px) {
+  return o.kind === 'honse' && o.honse ? honseArt(o.honse, px) : o.key ? itemThumb(o.key) : '';
+}
+
+function offerName(o) {
+  return o.kind === 'honse' ? (o.honse ? o.honse.name : 'a honse') : ITEMS[o.key] ? ITEMS[o.key].name : 'an item';
+}
+
+// One offer at a time with arrows, so any number fits.
+function offerCard(list, incoming) {
+  const i = Math.min(state.offerIdx, list.length - 1);
+  const o = list[i];
+  const price = o.price > 0 ? `for ${o.price} carrots` : o.price < 0 ? `and they pay you ${-o.price}` : 'for free';
+  const who = incoming ? `${esc(o.fromName)} offers you` : `To ${esc(o.toName)}`;
+  const buttons = incoming
+    ? `<button class="ghost small" data-act="answer" data-id="${esc(o.id)}" data-yes="0">Decline</button>
+       <button class="lime small" data-act="answer" data-id="${esc(o.id)}" data-yes="1" ${o.price > 0 && state.me.carrots < o.price ? 'disabled' : ''}>Accept</button>`
+    : `<button class="pink small" data-act="cancelOffer" data-id="${esc(o.id)}">Cancel</button>`;
+  const arrows =
+    list.length > 1
+      ? `<div class="offer-pages"><button class="arrow" data-act="offerPage" data-dir="-1" ${i ? '' : 'disabled'}>&lt;</button>
+         ${i + 1} / ${list.length}
+         <button class="arrow" data-act="offerPage" data-dir="1" ${i < list.length - 1 ? '' : 'disabled'}>&gt;</button></div>`
+      : '';
+  return `
+    <div class="offer">
+      <div class="offer-art">${offerThing(o, 40)}</div>
+      <div class="detail-info"><div class="muted">${who}</div><div class="name">${esc(offerName(o))}</div><div class="muted">${price}</div></div>
+      <div class="offer-buttons">${buttons}</div>
+    </div>
+    ${arrows}`;
+}
+
+function dealsView() {
+  const me = state.me;
+  const view = { trade: tradeView, gift: giftView, sell: sellView, glue: glueView, email: emailView, import: importView, out: outView, wall: wallView }[state.deal];
+  if (view) return `<section class="panel deals">${view()}</section>`;
+  const inc = me.offersIn || [];
+  return `
+    <section class="panel deals">
+      ${inc.length ? `<div class="mini-title">Offers for you</div>${offerCard(inc, true)}` : ''}
+      <div class="deal-grid">
+        ${DEALS.map(([key, label]) => {
+          const n = key === 'out' ? (me.offersOut || []).length : 0;
+          return `<button data-act="deal" data-deal="${key}">${label}${n ? ` (${n})` : ''}</button>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+function tradeView() {
+  const me = state.me;
+  const kind = state.tradeKind;
+  const toggle = `
+    <div class="seg small-seg">
+      <button class="${kind === 'honse' ? 'on' : ''}" data-act="tradeKind" data-kind="honse">Honse</button>
+      <button class="${kind === 'item' ? 'on' : ''}" data-act="tradeKind" data-kind="item">Item</button>
+    </div>`;
+  let pickStrip, picked, blocked = '';
+  const offered = new Set((me.offersOut || []).filter((o) => o.honse).map((o) => o.honse.id));
+  if (kind === 'honse') {
+    if (!me.honses.length) return dealHead('Trade') + toggle + empty('No honses to trade.');
+    const sel = selected('tradeH', me.honses.map((h) => h.id));
+    pickStrip = strip('tradeH', me.honses.map((h) => ({ id: h.id, thumb: honseArt(h, 30), badge: offered.has(h.id) ? '...' : '' })), sel);
+    picked = me.honses.find((h) => h.id === sel);
+    const racing = state.world && state.world.entries.some((e) => e.honseId === sel);
+    if (offered.has(sel)) blocked = 'Already offered. Cancel it in Your offers.';
+    else if (racing) blocked = 'Pull it out of the race first.';
+  } else {
+    const counts = {};
+    for (const key of me.inventory) if (ITEMS[key]) counts[key] = (counts[key] || 0) + 1;
+    const keys = Object.keys(counts);
+    if (!keys.length) return dealHead('Trade') + toggle + empty('No items to trade.');
+    const sel = selected('tradeI', keys);
+    pickStrip = strip('tradeI', keys.map((k) => ({ id: k, thumb: itemThumb(k), badge: counts[k] > 1 ? `x${counts[k]}` : '' })), sel);
+    picked = { id: sel, name: ITEMS[sel].name };
+  }
+  const others = otherPlayers();
+  return `
+    ${dealHead('Trade')}
+    ${toggle}
+    ${pickStrip}
+    <div class="name">${esc(picked.name)}</div>
+    <div class="field-row"><span class="mini-title">To</span>${playerSelect()}</div>
+    ${numberRow('Price', 'dealPrice', -999, 999)}
+    ${blocked ? `<p class="hint">${blocked}</p>` : ''}
+    <button class="lime" data-act="offer" data-id="${esc(picked.id)}" ${blocked || !others.length || state.busy ? 'disabled' : ''}>Offer</button>`;
+}
+
+function giftView() {
+  const max = Math.max(1, state.me.carrots);
+  if (state.giftAmt > max) state.giftAmt = max;
+  return `
+    ${dealHead('Gift carrots')}
+    <div class="field-row"><span class="mini-title">To</span>${playerSelect()}</div>
+    ${numberRow('Carrots', 'giftAmt', 1, max)}
+    <div class="grow"></div>
+    <button class="lime" data-act="gift" ${state.me.carrots < 1 || !otherPlayers().length || state.busy ? 'disabled' : ''}>Send ${state.giftAmt}</button>`;
+}
+
+function sellView() {
+  const counts = {};
+  for (const key of state.me.inventory) if (ITEMS[key]) counts[key] = (counts[key] || 0) + 1;
+  const keys = Object.keys(counts);
+  if (!keys.length) return dealHead('Sell items') + empty('No items to sell.');
+  const sel = selected('sell', keys);
+  return `
+    ${dealHead('Sell items')}
+    ${strip('sell', keys.map((k) => ({ id: k, thumb: itemThumb(k), badge: counts[k] > 1 ? `x${counts[k]}` : '' })), sel)}
+    ${itemDetail(sel, null, counts[sel])}
+    <div class="grow"></div>
+    <button class="lime" data-act="sellItem" data-id="${esc(sel)}" ${state.busy ? 'disabled' : ''}>Sell for ${sellPrice(sel)}</button>`;
+}
+
+// Glue and email both pick one of your honses.
+function honsePicker(group, title, button) {
+  const me = state.me;
+  if (!me.honses.length) return dealHead(title) + empty('No honses.');
+  const sel = selected(group, me.honses.map((h) => h.id));
+  const h = me.honses.find((x) => x.id === sel);
+  return `
+    ${dealHead(title)}
+    ${strip(group, me.honses.map((x) => ({ id: x.id, thumb: honseArt(x, 30) })), sel)}
+    <div class="grid-wrap">${honseArt(h, 120)}</div>
+    <div class="name center">${esc(h.name)}</div>
+    ${button(h)}`;
+}
+
+function glueView() {
+  return honsePicker(
+    'glue',
+    'Glue factory',
+    (h) => `<p class="hint">Its items come back to you.</p>
+      <button class="pink" data-act="glue" data-id="${esc(h.id)}" ${state.busy ? 'disabled' : ''}>Glue for ${gluePrice(h)}</button>`
+  );
+}
+
+function emailView() {
+  if (state.emailed) {
+    const e = state.emailed;
+    return `
+      ${dealHead('Email a honse')}
+      <p><b>${esc(e.name)}</b> has left your stable. Send your friend this code or the file.</p>
+      <textarea readonly class="code">${esc(e.code)}</textarea>
+      <div class="deal-grid">
+        <button data-act="emailOpen">Open email</button>
+        <button data-act="emailFile">Download file</button>
+        <button data-act="emailCopy">Copy code</button>
+        <button class="lime" data-act="emailDone">Done</button>
+      </div>`;
+  }
+  return honsePicker(
+    'email',
+    'Email a honse',
+    (h) => `<p class="hint">It leaves your stable for good. Your friend imports it.</p>
+      <button class="pink" data-act="emailHonse" data-id="${esc(h.id)}" ${state.busy ? 'disabled' : ''}>Email it away</button>`
+  );
+}
+
+function importView() {
+  return `
+    ${dealHead('Import a honse')}
+    <p class="hint">Paste the code from the email, or pick the .honse file.</p>
+    <textarea class="code grow" data-bind="importCode" placeholder="HONSE1:...">${esc(state.importCode)}</textarea>
+    <label class="file-btn"><input type="file" accept=".honse,text/plain" data-file="import">Pick a .honse file</label>
+    <button class="lime" data-act="importHonse" ${state.importCode.trim() && !state.busy ? '' : 'disabled'}>Import</button>`;
+}
+
+function outView() {
+  const out = state.me.offersOut || [];
+  return `
+    ${dealHead('Your offers')}
+    ${out.length ? offerCard(out, false) : empty('No open offers.')}`;
+}
+
+// Names of everyone who sent you carrots, squares in Comic Sans that kinda fit.
+function wallView() {
+  const names = state.me.friends || [];
+  const colors = ['var(--pink)', 'var(--cyan)', 'var(--lime)', 'var(--orange)', 'var(--purple)', 'var(--blue)'];
+  const size = names.length > 12 ? 13 : names.length > 6 ? 16 : 20;
+  return `
+    ${dealHead('Friend wall')}
+    ${
+      names.length
+        ? `<div class="wall" style="--fs:${size}px">${names
+            .map((n, i) => `<span style="background:${colors[i % colors.length]};transform:rotate(${((i * 37) % 9) - 4}deg)">${esc(n)}</span>`)
+            .join('')}</div>`
+        : empty('Nobody has sent you carrots yet.')
+    }`;
+}
+
+async function dealCall(action, data, done) {
+  state.busy = true;
+  render();
+  const r = await api(action, data);
+  state.busy = false;
+  if (r.me) {
+    setMe(r.me);
+    if (done) done(r);
+  } else {
+    render();
+    toast(r.error || 'Something went wrong');
+  }
+}
+
+function downloadHonse(e) {
+  const blob = new Blob([e.code], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${e.name.replace(/[^a-z0-9]+/gi, '-')}.honse`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function openEmail(e) {
+  const subject = `Want to buy my honse ${e.name}?`;
+  const body = `I'm selling you my honse ${e.name}. Send me some carrots in H O N S E (Deals, Gift carrots), then import it on the Deals tab with this code:\n\n${e.code}\n`;
+  const a = document.createElement('a');
+  a.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  a.click();
 }
 
 // ----- Race: status, sponsors, enter your honses -----
@@ -844,7 +1124,89 @@ app.addEventListener('click', (e) => {
       state.tab = d.tab;
       state.editing = null;
       state.petting = null;
+      state.deal = null;
       return render();
+    case 'deal':
+      state.deal = d.deal;
+      state.offerIdx = 0;
+      return render();
+    case 'dealBack':
+      state.deal = null;
+      state.emailed = null;
+      state.offerIdx = 0;
+      return render();
+    case 'tradeKind':
+      state.tradeKind = d.kind;
+      return render();
+    case 'dealNum': {
+      const lim = d.key === 'giftAmt' ? [1, Math.max(1, state.me.carrots)] : [-999, 999];
+      state[d.key] = Math.max(lim[0], Math.min(lim[1], state[d.key] + Number(d.dir)));
+      return render();
+    }
+    case 'offerPage':
+      state.offerIdx = Math.max(0, state.offerIdx + Number(d.dir));
+      return render();
+    case 'offer':
+      if (state.busy) return;
+      return dealCall(
+        'offer',
+        { toId: state.dealTo, kind: state.tradeKind, honseId: d.id, key: d.id, price: state.dealPrice },
+        () => toast('Offer sent')
+      );
+    case 'answer':
+      if (state.busy) return;
+      return dealCall('answer', { offerId: d.id, accept: d.yes === '1' }, () => {
+        state.offerIdx = 0;
+        toast(d.yes === '1' ? 'Deal!' : 'Declined');
+      });
+    case 'cancelOffer':
+      if (state.busy) return;
+      return dealCall('cancelOffer', { offerId: d.id }, () => {
+        state.offerIdx = 0;
+        toast('Offer cancelled');
+      });
+    case 'gift':
+      if (state.busy) return;
+      return dealCall('gift', { toId: state.dealTo, amount: state.giftAmt }, () => toast(`Sent ${state.giftAmt} carrots`));
+    case 'sellItem':
+      if (state.busy) return;
+      return dealCall('sellItem', { key: d.id }, (r) => toast(`Sold for ${r.price}`));
+    case 'glue': {
+      if (state.busy) return;
+      const h = state.me.honses.find((x) => x.id === d.id);
+      if (!confirm(`Send ${h.name} to the glue factory?`)) return;
+      return dealCall('glue', { honseId: d.id }, (r) => toast(`Glued for ${r.price}`));
+    }
+    case 'emailHonse': {
+      if (state.busy) return;
+      const h = state.me.honses.find((x) => x.id === d.id);
+      if (!confirm(`Email ${h.name} away? It leaves your stable.`)) return;
+      return dealCall('emailHonse', { honseId: d.id }, (r) => {
+        state.emailed = { name: r.name, code: r.code };
+        render();
+        downloadHonse(state.emailed);
+        openEmail(state.emailed);
+      });
+    }
+    case 'emailOpen': return openEmail(state.emailed);
+    case 'emailFile': return downloadHonse(state.emailed);
+    case 'emailCopy':
+      navigator.clipboard
+        ? navigator.clipboard.writeText(state.emailed.code).then(() => toast('Copied'), () => toast('Select the code and copy it'))
+        : toast('Select the code and copy it');
+      return;
+    case 'emailDone':
+      state.emailed = null;
+      state.deal = null;
+      return render();
+    case 'importHonse':
+      if (state.busy) return;
+      return dealCall('importHonse', { code: state.importCode }, (r) => {
+        state.importCode = '';
+        state.deal = null;
+        render();
+        toast(`${r.name} joined your stable`);
+      });
     case 'petzone':
       state.petting = d.id;
       return render();
@@ -897,6 +1259,36 @@ app.addEventListener('click', (e) => {
       return placeBet(d.id, d.clear === '1');
     case 'enter': return enterRace(d.id, true);
     case 'leave': return enterRace(d.id, false);
+  }
+});
+
+// Inputs bound to state keep their values across re-renders.
+app.addEventListener('input', (e) => {
+  const key = e.target.dataset && e.target.dataset.bind;
+  if (!key) return;
+  if (e.target.type === 'number') {
+    const n = Math.round(Number(e.target.value));
+    if (Number.isFinite(n)) state[key] = n;
+  } else state[key] = e.target.value;
+  if (key === 'importCode') {
+    const btn = document.querySelector('[data-act=importHonse]');
+    if (btn) btn.disabled = !state.importCode.trim();
+  }
+});
+
+app.addEventListener('change', (e) => {
+  const key = e.target.dataset && e.target.dataset.bind;
+  if (key === 'dealTo') state.dealTo = e.target.value;
+  if (key === 'dealPrice' || key === 'giftAmt') {
+    const lim = key === 'giftAmt' ? [1, Math.max(1, state.me.carrots)] : [-999, 999];
+    state[key] = Math.max(lim[0], Math.min(lim[1], state[key]));
+    render();
+  }
+  if (e.target.dataset && e.target.dataset.file === 'import' && e.target.files[0]) {
+    e.target.files[0].text().then((text) => {
+      state.importCode = text.trim();
+      render();
+    });
   }
 });
 

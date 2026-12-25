@@ -33,7 +33,7 @@ const MIME = {
 
 // ---------- saving ----------
 
-let db = { players: {}, honses: {} };
+let db = { players: {}, honses: {}, offers: [] };
 
 function loadDb() {
   let text;
@@ -281,6 +281,8 @@ function publicMe(p) {
     bets: game.bets.get(p.id) || [],
     inventory: p.inventory,
     friends: p.friends,
+    offersIn: db.offers.filter((o) => o.toId === p.id).map(offerInfo),
+    offersOut: db.offers.filter((o) => o.fromId === p.id).map(offerInfo),
     createdAt: p.createdAt,
   };
 }
@@ -314,6 +316,17 @@ function giveHonse(p, honse) {
 }
 
 // Sanity-check a honse that came from a phone's cached copy.
+// Keep only real items that still fit, in order.
+function cleanItems(list, w, h) {
+  const test = { w, h, items: [] };
+  for (const it of Array.isArray(list) ? list : []) {
+    if (!it || !ITEMS[it.key]) continue;
+    const x = Math.round(it.x), y = Math.round(it.y), rot = ((Math.round(it.rot) % 4) + 4) % 4;
+    if (RULES.canPlace(test, ITEMS, it.key, x, y, rot)) test.items.push({ key: it.key, x, y, rot });
+  }
+  return test.items;
+}
+
 function honseFromBackup(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') return null;
   const w = clamp(Math.round(raw.w) || 1, 1, 8);
@@ -330,7 +343,7 @@ function honseFromBackup(raw) {
     color: /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color : pick(HONSE_COLORS),
     ...(raw.crazy && /^#[0-9a-f]{6}$/i.test(raw.color2) ? { crazy: true, color2: raw.color2 } : {}),
     base,
-    items: Array.isArray(raw.items) ? raw.items : [],
+    items: cleanItems(raw.items, w, h),
     happiness: clamp(num(raw.happiness), 0, 100),
     wins: num(raw.wins),
     races: num(raw.races),
@@ -338,6 +351,73 @@ function honseFromBackup(raw) {
     earnings: num(raw.earnings),
     price: num(raw.price),
   };
+}
+
+// ---------- deals ----------
+
+const MAX_PRICE = 999;
+const MAX_OFFERS = 10; // open offers one player can have out
+
+function offerInfo(o) {
+  const from = db.players[o.fromId];
+  const to = db.players[o.toId];
+  return {
+    id: o.id,
+    kind: o.kind,
+    key: o.key,
+    honse: o.kind === 'honse' ? db.honses[o.honseId] : null,
+    price: o.price,
+    fromName: from ? from.name : '?',
+    toName: to ? to.name : '?',
+  };
+}
+
+const offeredHonse = (id) => db.offers.some((o) => o.honseId === id);
+
+function addFriend(p, name) {
+  if (!Array.isArray(p.friends)) p.friends = [];
+  if (!p.friends.includes(name)) p.friends.push(name);
+}
+
+// Hand an open offer's honse or item back to its sender.
+function returnOffer(o) {
+  db.offers = db.offers.filter((x) => x !== o);
+  const from = db.players[o.fromId];
+  if (o.kind === 'item' && from) from.inventory.push(o.key);
+}
+
+// What the AI buyer pays: half price, never less than 0.
+const sellPrice = (key) => Math.max(0, Math.floor(ITEMS[key].price / 2));
+
+// Glue factory pays for size and base stats.
+function gluePrice(h) {
+  const statSum = STATS.reduce((sum, s) => sum + (h.base[s] || 0), 0);
+  return Math.max(1, Math.round(h.w * h.h * 0.5 + statSum * 0.3));
+}
+
+// Honses travel by email as a code: base64 of their JSON, tagged.
+const CODE_TAG = 'HONSE1:';
+function honseCode(h) {
+  const { ownerId, ownerName, status, ...rest } = h;
+  return CODE_TAG + Buffer.from(JSON.stringify(rest), 'utf8').toString('base64');
+}
+function honseFromCode(code) {
+  const text = String(code || '').replace(/\s+/g, '');
+  const at = text.indexOf(CODE_TAG);
+  if (at < 0) return null;
+  try {
+    return honseFromBackup(JSON.parse(Buffer.from(text.slice(at + CODE_TAG.length), 'base64').toString('utf8')));
+  } catch {
+    return null;
+  }
+}
+
+// Take a honse out of its owner's stable (glue, email). Pulls it from the race.
+function removeHonse(p, h, status) {
+  p.honses = p.honses.filter((id) => id !== h.id);
+  game.entries = game.entries.filter((e) => e.honseId !== h.id);
+  h.status = status;
+  h.ownerId = null;
 }
 
 // ---------- race night ----------
@@ -889,6 +969,8 @@ const actions = {
     if (!p) return { error: 'Profile not found', gone: true };
     game.entries = game.entries.filter((e) => e.playerId !== p.id);
     game.bets.delete(p.id);
+    for (const o of db.offers.filter((x) => x.toId === p.id)) returnOffer(o);
+    db.offers = db.offers.filter((x) => x.fromId !== p.id);
     for (const id of p.honses) {
       const h = db.honses[id];
       if (h) {
@@ -1018,6 +1100,7 @@ const actions = {
     if (game.phase !== 'lobby') return { error: 'Entries open again after this race' };
     if (!p.honses.includes(body.honseId)) return { error: 'That is not your honse' };
     if (game.entries.some((e) => e.honseId === body.honseId)) return { error: 'Already entered' };
+    if (offeredHonse(body.honseId)) return { error: 'Cancel its trade offer first' };
     if (game.entries.filter((e) => e.playerId === p.id).length >= MAX_ENTRIES) {
       return { error: `${MAX_ENTRIES} honses per race max` };
     }
@@ -1052,6 +1135,171 @@ const actions = {
     game.bets.set(p.id, bets);
     broadcastWorld(); // odds changed
     return { me: publicMe(p) };
+  },
+
+  // ----- deals -----
+
+  // { token, toId, kind: 'honse' | 'item', honseId | key, price } -> offer a
+  // honse or item to another player. It is held until they answer.
+  offer(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const to = db.players[body.toId];
+    if (!to || to.id === p.id) return { error: 'Pick someone to trade with' };
+    if (db.offers.filter((o) => o.fromId === p.id).length >= MAX_OFFERS) return { error: 'Too many open offers' };
+    const price = clamp(Math.round(Number(body.price)) || 0, -MAX_PRICE, MAX_PRICE);
+    const o = { id: newId(), fromId: p.id, toId: to.id, kind: body.kind === 'item' ? 'item' : 'honse', price, at: Date.now() };
+    if (o.kind === 'honse') {
+      const h = p.honses.includes(body.honseId) && db.honses[body.honseId];
+      if (!h) return { error: 'That is not your honse' };
+      if (offeredHonse(h.id)) return { error: 'Already offered' };
+      if (game.entries.some((e) => e.honseId === h.id) || honseIsRacing(h.id)) return { error: 'Pull it out of the race first' };
+      o.honseId = h.id;
+    } else {
+      const i = p.inventory.indexOf(String(body.key));
+      if (i < 0) return { error: "You don't have that item" };
+      o.key = p.inventory[i];
+      p.inventory.splice(i, 1);
+    }
+    db.offers.push(o);
+    save();
+    pushMe(to.id);
+    console.log(`${p.name} offered ${o.kind === 'honse' ? db.honses[o.honseId].name : ITEMS[o.key].name} to ${to.name} for ${price}`);
+    return { me: publicMe(p) };
+  },
+
+  // { token, offerId, accept } -> answer an offer made to you.
+  answer(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const o = db.offers.find((x) => x.id === body.offerId && x.toId === p.id);
+    if (!o) return { error: 'That offer is gone' };
+    const from = db.players[o.fromId];
+    if (!body.accept || !from) {
+      returnOffer(o);
+      save();
+      if (from) pushMe(from.id);
+      return { me: publicMe(p) };
+    }
+    if (o.price > 0 && p.carrots < o.price) return { error: `Not enough carrots: costs ${o.price}` };
+    if (o.kind === 'honse') {
+      const h = db.honses[o.honseId];
+      if (!h || !from.honses.includes(h.id)) {
+        returnOffer(o);
+        save();
+        return { error: 'That honse is gone' };
+      }
+      from.honses = from.honses.filter((id) => id !== h.id);
+      p.honses.push(h.id);
+      h.ownerId = p.id;
+      h.ownerName = p.name;
+    } else {
+      p.inventory.push(o.key);
+    }
+    db.offers = db.offers.filter((x) => x !== o);
+    p.carrots -= o.price;
+    from.carrots += o.price;
+    if (o.price > 0) addFriend(from, p.name);
+    if (o.price < 0) addFriend(p, from.name);
+    save();
+    pushMe(from.id);
+    broadcastWorld();
+    console.log(`${p.name} took ${from.name}'s offer for ${o.price}`);
+    return { me: publicMe(p) };
+  },
+
+  // { token, offerId } -> take back an offer you made.
+  cancelOffer(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const o = db.offers.find((x) => x.id === body.offerId && x.fromId === p.id);
+    if (!o) return { error: 'That offer is gone' };
+    returnOffer(o);
+    save();
+    pushMe(o.toId);
+    return { me: publicMe(p) };
+  },
+
+  // { token, toId, amount } -> send carrots to another player.
+  gift(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const to = db.players[body.toId];
+    if (!to || to.id === p.id) return { error: 'Pick someone to gift' };
+    const amount = Math.round(Number(body.amount)) || 0;
+    if (amount < 1) return { error: 'Gift at least 1 carrot' };
+    if (amount > p.carrots) return { error: "You don't have that many carrots" };
+    p.carrots -= amount;
+    to.carrots += amount;
+    addFriend(to, p.name);
+    save();
+    pushMe(to.id);
+    console.log(`${p.name} gifted ${amount} to ${to.name}`);
+    return { me: publicMe(p) };
+  },
+
+  // { token, key } -> sell an item from your inventory to the AI buyer.
+  sellItem(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const i = p.inventory.indexOf(String(body.key));
+    if (i < 0) return { error: "You don't have that item" };
+    const price = sellPrice(p.inventory[i]);
+    p.inventory.splice(i, 1);
+    p.carrots += price;
+    save();
+    return { me: publicMe(p), price };
+  },
+
+  // { token, honseId } -> sell a honse to the glue factory. Items come back.
+  glue(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const h = p.honses.includes(body.honseId) && db.honses[body.honseId];
+    if (!h) return { error: 'That is not your honse' };
+    if (honseIsRacing(h.id)) return { error: 'Wait until the race is over' };
+    if (offeredHonse(h.id)) return { error: 'Cancel its trade offer first' };
+    const price = gluePrice(h);
+    for (const it of h.items) p.inventory.push(it.key);
+    h.items = [];
+    removeHonse(p, h, 'glued');
+    p.carrots += price;
+    save();
+    broadcastWorld();
+    console.log(`${p.name} glued ${h.name} for ${price}`);
+    return { me: publicMe(p), price };
+  },
+
+  // { token, honseId } -> take a honse out of your stable as an email code.
+  emailHonse(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const h = p.honses.includes(body.honseId) && db.honses[body.honseId];
+    if (!h) return { error: 'That is not your honse' };
+    if (honseIsRacing(h.id)) return { error: 'Wait until the race is over' };
+    if (offeredHonse(h.id)) return { error: 'Cancel its trade offer first' };
+    removeHonse(p, h, 'emailed');
+    save();
+    broadcastWorld();
+    console.log(`${p.name} emailed ${h.name}`);
+    return { me: publicMe(p), code: honseCode(h), name: h.name };
+  },
+
+  // { token, code } -> put an emailed honse into your stable.
+  importHonse(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const h = honseFromCode(body.code);
+    if (!h) return { error: "That code doesn't look like a honse" };
+    const known = db.honses[h.id];
+    if (known && known.status !== 'emailed') return { error: 'That honse already lives in a stable' };
+    // A honse this server already knows keeps its own record, so editing the code can't change it.
+    const honse = known || h;
+    giveHonse(p, honse);
+    save();
+    broadcastWorld();
+    console.log(`${p.name} imported ${honse.name}`);
+    return { me: publicMe(p), name: honse.name };
   },
 
   // ----- host (big screen) controls -----
@@ -1177,6 +1425,7 @@ function siteUrls() {
 }
 
 loadDb();
+if (!Array.isArray(db.offers)) db.offers = [];
 game.raceNo = db.raceNo || 1;
 game.ai = rollAiField();
 

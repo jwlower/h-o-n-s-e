@@ -715,6 +715,120 @@ nav.tabs button:disabled { opacity: 0.35; }
 
 .bet-math { text-align: center; }
 
+/* ---------- deals ---------- */
+
+nav.tabs button { position: relative; }
+
+.dot {
+  position: absolute;
+  top: -5px;
+  right: -3px;
+  background: var(--pink);
+  color: #fff;
+  border: 2px solid var(--ink);
+  font: 900 10px var(--chunky);
+  padding: 0 4px;
+}
+
+.deal-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.deals > .deal-grid:last-child { margin-top: auto; }
+
+.deal-grid button { min-height: 46px; padding: 6px 4px; font-size: 13px; }
+
+.offer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  padding: 6px;
+}
+
+.offer-art { width: 48px; display: flex; justify-content: center; flex: none; }
+.offer .detail-info { flex: 1; min-width: 0; }
+.offer .name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offer-buttons { display: flex; flex-direction: column; gap: 4px; }
+
+.offer-pages .arrow { min-height: 28px; padding: 0 12px; }
+
+.offer-pages {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  font: 900 13px var(--chunky);
+}
+
+.field-row, .num-row { display: flex; align-items: center; gap: 8px; }
+.field-row .mini-title, .num-row .mini-title { width: 56px; margin: 0; flex: none; }
+
+select {
+  flex: 1;
+  font: 700 16px system-ui, sans-serif;
+  padding: 8px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  min-width: 0;
+}
+
+.num-row button { width: 44px; font-size: 20px; padding: 4px 0; }
+
+.num-row input {
+  flex: 1;
+  min-width: 0;
+  font: 900 20px var(--chunky);
+  text-align: center;
+  padding: 6px;
+  border: 3px solid var(--ink);
+}
+
+.grow { flex: 1; min-height: 0; }
+.center { text-align: center; }
+
+textarea.code {
+  width: 100%;
+  min-height: 60px;
+  font: 12px ui-monospace, monospace;
+  border: 3px solid var(--ink);
+  padding: 6px;
+  resize: none;
+  word-break: break-all;
+}
+
+.file-btn {
+  display: block;
+  text-align: center;
+  border: 3px solid var(--ink);
+  background: var(--cyan);
+  font: 900 14px var(--chunky);
+  padding: 10px;
+  cursor: pointer;
+}
+
+.file-btn input { display: none; }
+
+.wall {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  padding: 6px;
+}
+
+.wall span {
+  font: 700 var(--fs) "Comic Sans MS", "Comic Neue", "Chalkboard SE", cursive;
+  border: 3px solid var(--ink);
+  padding: 6px 8px;
+}
+
 /* ---------- race tab ---------- */
 
 .race-status {
