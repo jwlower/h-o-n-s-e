@@ -359,6 +359,27 @@ function fitText(text, maxW) {
   return s + '...';
 }
 
+// Start of a race: announce the honses that were petted enough.
+function drawHappy(g, happy) {
+  const label = { fast: 'Fast', hit: 'Hit', horse: 'Horse', pretty: 'Pretty', winning: 'Winning', shoe: 'Shoe' };
+  const size = Math.min(26, g.rc * 0.13);
+  const shown = happy.slice(0, 5);
+  const top = g.cy - ((shown.length + 1) * size * 1.3) / 2;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#ff4fa3';
+  ctx.font = `900 ${size * 1.4}px "Arial Black", Impact, sans-serif`;
+  ctx.fillText('HAPPY HONSES', g.cx, top - size * 0.4);
+  ctx.fillStyle = '#1b1b1b';
+  ctx.font = `900 ${size}px "Arial Black", Impact, sans-serif`;
+  shown.forEach((r, i) => {
+    ctx.fillText(`${r.name}: +${r.boost.amount} ${label[r.boost.stat]}`, g.cx, top + size * 1.3 * (i + 1));
+  });
+  if (happy.length > shown.length) {
+    ctx.fillText(`and ${happy.length - shown.length} more`, g.cx, top + size * 1.3 * (shown.length + 1));
+  }
+}
+
 function cellSize(n) {
   return n <= 8 ? 7 : n <= 16 ? 5 : 4;
 }
@@ -398,7 +419,10 @@ function draw(now) {
       const moving = world.phase === 'racing' && d < world.lap * world.laps;
       drawHonse(r, p.x, p.y, cell, n <= 16 ? r.name : '', t, moving);
     });
-    if (world.phase === 'racing') {
+    const happy = runners.filter((r) => r.boost);
+    if (world.phase === 'racing' && happy.length && cur && cur.t < 4) {
+      drawHappy(g, happy);
+    } else if (world.phase === 'racing') {
       const lap = Math.min(world.laps, Math.floor(leader / world.lap) + 1);
       infieldText(g, `LAP ${lap} / ${world.laps}`, `Race ${world.raceNo}`);
     }

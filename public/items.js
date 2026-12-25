@@ -163,5 +163,31 @@
     },
   };
 
+  // ----- Combo items: only made by combining items inside a honse -----
+  // weight 0 keeps them out of the shop. Each takes about 20% fewer slots
+  // than the items that made it.
+  Object.assign(ITEMS, {
+    avatar_jordons: {
+      name: 'Avatar Jordons', color: '#b14fff', price: 20, weight: 0, combo: true,
+      cells: [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1]],
+      stats: { fast: 4, shoe: 4, hit: 2, pretty: 1 },
+      effect: 'Bends all four elements at once',
+    },
+    ten_thousand_flies: {
+      name: 'Ten Thousand Flies', color: '#3d3d1f', price: 12, weight: 0, combo: true,
+      cells: [[0, 0], [1, 0], [2, 0]],
+      stats: { hit: 3, horse: 1, pretty: -2 },
+      effect: 'Swarms nearby honses',
+    },
+  });
+
+  // Recipes: when every item in `needs` sits in the same honse and the honse
+  // gets petted, they combine into `result`. Not shown to players.
+  const COMBOS = [
+    { result: 'avatar_jordons', needs: ['water_jordons', 'earth_jordons', 'fire_jordons', 'air_jordons'] },
+    { result: 'ten_thousand_flies', needs: ['rat_poison', 'rats_4136'] },
+  ];
+
   root.HONSE_ITEMS = ITEMS;
+  root.HONSE_COMBOS = COMBOS;
 })(typeof module !== 'undefined' ? module.exports : window);

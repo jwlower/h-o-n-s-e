@@ -14,6 +14,7 @@ const state = {
   sel: {}, // selected entry per strip
   page: {}, // page number per strip
   editing: null, // id of the honse open in the item editor
+  petting: null, // id of the honse open in the pet zone
   editItem: null, // item key picked in the editor
   rot: 0, // rotation of the picked item, quarter turns
   busy: false,
@@ -330,7 +331,7 @@ function honseDetail(h, buy) {
             buy
               ? `<div class="buyrow">${priceTag(h.price)}
                  <button class="lime" data-act="buyHonse" data-id="${esc(h.id)}" ${short || state.busy ? 'disabled' : ''}>${short ? 'Too pricey' : 'Buy'}</button></div>`
-              : `<div class="buyrow"><span></span><button class="lime" data-act="edit" data-id="${esc(h.id)}">Fit items</button></div>`
+              : `<div class="buyrow"><button class="pink" data-act="petzone" data-id="${esc(h.id)}">Pet</button><button class="lime" data-act="edit" data-id="${esc(h.id)}">Fit items</button></div>`
           }
         </div>
       </div>
@@ -484,6 +485,73 @@ async function unplaceItem(index) {
   else toast(r.error);
 }
 
+// ----- Pet zone -----
+
+function petView() {
+  const h = state.me.honses.find((x) => x.id === state.petting);
+  if (!h) {
+    state.petting = null;
+    return stableView();
+  }
+  const happy = h.happiness || 0;
+  return `
+    <section class="panel petzone">
+      <div class="editor-head">
+        <button class="ghost small" data-act="back">Back</button>
+        <div class="name">${esc(h.name)}</div>
+      </div>
+      <div class="meter"><span class="mini-title">Happiness</span>
+        <div class="meter-bar"><i id="happyFill" style="width:${happy}%"></i></div>
+        <b id="happyNum">${happy}</b></div>
+      <div class="pet-area" id="petArea" data-act="pet">${honseArt(h, 190)}</div>
+      <p class="hint">Tap your honse</p>
+    </section>`;
+}
+
+function setHappy(n) {
+  const h = state.me.honses.find((x) => x.id === state.petting);
+  if (h) h.happiness = n;
+  const fill = document.getElementById('happyFill');
+  const num = document.getElementById('happyNum');
+  if (fill) fill.style.width = `${n}%`;
+  if (num) num.textContent = n;
+}
+
+// Pets update the meter in place, so the hearts keep floating.
+async function pet(e) {
+  const area = document.getElementById('petArea');
+  const box = area.getBoundingClientRect();
+  for (let i = 0; i < 3; i++) {
+    const heart = document.createElement('span');
+    heart.className = 'heart';
+    heart.style.left = `${e.clientX - box.left + (Math.random() * 40 - 20)}px`;
+    heart.style.top = `${e.clientY - box.top}px`;
+    heart.style.animationDelay = `${i * 0.08}s`;
+    area.appendChild(heart);
+    setTimeout(() => heart.remove(), 1200);
+  }
+  const art = area.querySelector('.honse');
+  art.classList.remove('boing');
+  void art.offsetWidth; // restart the bounce
+  art.classList.add('boing');
+
+  const r = await api('pet', { honseId: state.petting });
+  if (!r.ok) return toast(r.error);
+  setHappy(r.happiness);
+  if (r.combos && r.combos.length) {
+    setMe(r.me);
+    showCombo(r.combos[r.combos.length - 1].result);
+  } else cacheMe(state.token, state.me);
+}
+
+function showCombo(key) {
+  const el = document.getElementById('combo');
+  el.innerHTML = `<div class="combo-card"><div class="combo-title">COMBO!</div>${itemArt(key, 30)}<div class="name">${esc(ITEMS[key].name)}</div></div>`;
+  el.classList.add('show');
+  clearTimeout(showCombo.timer);
+  showCombo.timer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
 // ----- Honse store -----
 
 function honseStoreView() {
@@ -534,7 +602,10 @@ function itemStoreView() {
 function homeView() {
   const me = state.me;
   const views = { stable: stableView, honses: honseStoreView, items: itemStoreView, race: raceView };
-  const body = state.tab === 'stable' && state.editing ? editorView() : (views[state.tab] || stableView)();
+  let body;
+  if (state.tab === 'stable' && state.editing) body = editorView();
+  else if (state.tab === 'stable' && state.petting) body = petView();
+  else body = (views[state.tab] || stableView)();
   return `
     <div class="screen">
       <header class="topbar">
@@ -703,7 +774,13 @@ app.addEventListener('click', (e) => {
     case 'tab':
       state.tab = d.tab;
       state.editing = null;
+      state.petting = null;
       return render();
+    case 'petzone':
+      state.petting = d.id;
+      return render();
+    case 'pet':
+      return pet(e);
     case 'edit':
       state.editing = d.id;
       state.editItem = null;
@@ -711,6 +788,7 @@ app.addEventListener('click', (e) => {
       return render();
     case 'back':
       state.editing = null;
+      state.petting = null;
       return render();
     case 'rotate':
       state.rot = (state.rot + 1) % 4;

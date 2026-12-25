@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { HONSE_ITEMS: ITEMS } = require('./public/items.js');
+const { HONSE_ITEMS: ITEMS, HONSE_COMBOS: COMBOS } = require('./public/items.js');
 const { HONSE_RULES: RULES } = require('./public/rules.js');
 const { startMdns } = require('./mdns.js');
 
@@ -321,6 +321,49 @@ const SPONSOR_GOALS = [
   'Most bumped honse',
 ];
 
+// ----- petting and combos -----
+
+const PET_GAIN = 3; // happiness per pet, out of 100
+const PET_GAP_MS = 70; // ignore pets faster than this (auto-clickers)
+const HAPPY_AT = 50; // happiness needed for a race boost
+const SAD_PER_RACE = 10; // happiness lost each race without a boost
+const lastPet = new Map(); // playerId -> time of last pet
+
+// Combine items that make a recipe, if they all sit in this honse. The
+// result goes where the ingredients were if it fits there, else anywhere.
+function tryCombos(h) {
+  const made = [];
+  for (let guard = 0; guard < 10; guard++) {
+    let combined = false;
+    for (const combo of COMBOS) {
+      const used = new Set();
+      for (const need of combo.needs) {
+        const j = h.items.findIndex((it, k) => it.key === need && !used.has(k));
+        if (j < 0) break;
+        used.add(j);
+      }
+      if (used.size !== combo.needs.length) continue;
+      const rest = h.items.filter((_, k) => !used.has(k));
+      const test = { ...h, items: rest };
+      const spots = [...used].map((k) => ({ x: h.items[k].x, y: h.items[k].y }));
+      for (let y = 0; y < h.h; y++) for (let x = 0; x < h.w; x++) spots.push({ x, y });
+      let spot = null;
+      for (const s of spots) {
+        for (let rot = 0; rot < 4 && !spot; rot++) {
+          if (RULES.canPlace(test, ITEMS, combo.result, s.x, s.y, rot)) spot = { x: s.x, y: s.y, rot };
+        }
+        if (spot) break;
+      }
+      if (!spot) continue; // no room for the result: they stay apart
+      h.items = [...rest, { key: combo.result, ...spot }];
+      made.push({ result: combo.result, used: combo.needs });
+      combined = true;
+    }
+    if (!combined) break;
+  }
+  return made;
+}
+
 // Honses on the track can't be changed until the race is over.
 function honseIsRacing(id) {
   return game.phase !== 'lobby' && !!game.race && game.race.runners.some((r) => r.id === id);
@@ -359,7 +402,7 @@ function onlinePlayerIds() {
 }
 
 function runnerInfo(r) {
-  return { id: r.id, name: r.name, w: r.w, h: r.h, color: r.color, owner: r.owner, ai: r.ai };
+  return { id: r.id, name: r.name, w: r.w, h: r.h, color: r.color, owner: r.owner, ai: r.ai, boost: r.boost || null };
 }
 
 function worldState() {
@@ -451,6 +494,15 @@ function startRace() {
     r.jit = rand(0.8, 1.2);
     r.place = null;
     r.stats = RULES.honseStats(r, ITEMS); // base stats plus items
+    // A happy honse gets a boost to one random stat, once, this race.
+    const h = !r.ai && db.honses[r.id];
+    if (h && (h.happiness || 0) >= HAPPY_AT) {
+      const stat = pick(STATS);
+      const amount = h.happiness >= 100 ? 5 : 3;
+      r.stats[stat] += amount;
+      r.boost = { stat, amount };
+      h.happiness = 0;
+    }
   }
   game.race = { runners, t: 0, finished: 0, frame: 0 };
   game.phase = 'racing';
@@ -497,6 +549,14 @@ function finishRace() {
 
 // After the results screen: new race number, sponsors and shops.
 function endResults() {
+  // Honses that didn't get a boost this race get a little sadder.
+  const boosted = new Set(game.race ? game.race.runners.filter((r) => r.boost).map((r) => r.id) : []);
+  for (const p of Object.values(db.players)) {
+    for (const id of p.honses) {
+      const h = db.honses[id];
+      if (h && !boosted.has(id)) h.happiness = Math.max(0, (h.happiness || 0) - SAD_PER_RACE);
+    }
+  }
   game.phase = 'lobby';
   game.race = null;
   game.resultsUntil = null;
@@ -704,6 +764,26 @@ const actions = {
     p.inventory.push(it.key);
     save();
     return { me: publicMe(p) };
+  },
+
+  // { token, honseId } -> pet a honse. Fills happiness, and combines any
+  // recipe items sitting in it.
+  pet(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const h = p.honses.includes(body.honseId) && db.honses[body.honseId];
+    if (!h) return { error: 'That is not your honse' };
+    const now = Date.now();
+    if (now - (lastPet.get(p.id) || 0) < PET_GAP_MS) return { happiness: h.happiness || 0 };
+    lastPet.set(p.id, now);
+    h.happiness = Math.min(100, (h.happiness || 0) + PET_GAIN);
+    const combos = honseIsRacing(h.id) ? [] : tryCombos(h);
+    save();
+    if (combos.length) {
+      console.log(`${p.name}'s ${h.name} made ${combos.map((c) => c.result).join(', ')}`);
+      return { happiness: h.happiness, combos, me: publicMe(p) };
+    }
+    return { happiness: h.happiness };
   },
 
   // { token, honseId } -> enter a honse in the next race.
