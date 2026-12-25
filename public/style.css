@@ -504,6 +504,82 @@ nav.tabs button:disabled { opacity: 0.35; }
   font-style: italic;
 }
 
+/* ---------- item editor ---------- */
+
+.honse .body i.full { border: 1px solid rgba(0, 0, 0, 0.5); }
+
+.editor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.editor-head .name { font-size: 17px; }
+
+.grid-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slot-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--w), var(--cell));
+  grid-template-rows: repeat(var(--h), var(--cell));
+  background: var(--c);
+  border: 4px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+.slot-grid b {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 900 calc(var(--cell) * min(var(--w), var(--h)) * 0.8) / 1 var(--chunky);
+  opacity: 0.18;
+  pointer-events: none;
+}
+
+.slot-cell {
+  min-height: 0;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+  border: 1px dashed rgba(0, 0, 0, 0.35);
+  z-index: 1;
+}
+
+.slot-cell:active { transform: none; background: rgba(255, 255, 255, 0.5); }
+
+/* Placed items: thick outline except between slots of the same item. */
+.slot-cell.full { border: 3px solid var(--ink); }
+.slot-cell.full.t { border-top-color: transparent; }
+.slot-cell.full.r { border-right-color: transparent; }
+.slot-cell.full.b { border-bottom-color: transparent; }
+.slot-cell.full.l { border-left-color: transparent; }
+
+.stat-mini {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px 8px;
+  font: 700 12px system-ui, sans-serif;
+  text-transform: uppercase;
+}
+
+.stat-mini b { font: 900 14px var(--chunky); }
+
+.tray-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ---------- race tab ---------- */
 
 .race-status {

@@ -7,6 +7,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { HONSE_ITEMS: ITEMS } = require('./public/items.js');
+const { HONSE_RULES: RULES } = require('./public/rules.js');
 const { startMdns } = require('./mdns.js');
 
 // Port 80 gives phones the shortest address (http://honse.local). If 80 is
@@ -299,7 +300,7 @@ const RESULTS_MS = 12000;
 const EARLY_START_MS = 10000; // auto mode: everyone online has entered
 const DEFAULT_GAP_MS = 5 * 60 * 1000;
 const LAP = 100;
-const LAPS = 3;
+const LAPS = 1; // one lap while testing; scope says 3
 const TRACK_LEN = LAP * LAPS;
 const TICK_MS = 50;
 
@@ -319,6 +320,11 @@ const SPONSOR_GOALS = [
   'First honse to become depressed',
   'Most bumped honse',
 ];
+
+// Honses on the track can't be changed until the race is over.
+function honseIsRacing(id) {
+  return game.phase !== 'lobby' && !!game.race && game.race.runners.some((r) => r.id === id);
+}
 
 function rollSponsors() {
   const goals = [...SPONSOR_GOALS].sort(() => Math.random() - 0.5).slice(0, 3);
@@ -444,6 +450,7 @@ function startRace() {
     r.v = 0;
     r.jit = rand(0.8, 1.2);
     r.place = null;
+    r.stats = RULES.honseStats(r, ITEMS); // base stats plus items
   }
   game.race = { runners, t: 0, finished: 0, frame: 0 };
   game.phase = 'racing';
@@ -460,8 +467,8 @@ function stepRace(dt) {
     if (r.place) continue;
     // Chaos: every honse's mood swings all the time.
     if (Math.random() < dt * 0.8) r.jit = rand(0.55, 1.45);
-    const target = (5 + r.base.fast * 0.5) * r.jit;
-    const accel = 2 + r.base.shoe * 0.5;
+    const target = (5 + r.stats.fast * 0.5) * r.jit;
+    const accel = 2 + r.stats.shoe * 0.5;
     r.v = r.v < target ? Math.min(target, r.v + accel * dt) : Math.max(target, r.v - 4 * dt);
     r.d += r.v * dt;
     if (r.d >= TRACK_LEN) {
@@ -592,6 +599,27 @@ const actions = {
     return { me: publicMe(r), restored: true };
   },
 
+  // { token } -> delete this profile for good. Its honses leave the next
+  // race (a race already running finishes with them) and leave the game.
+  deleteProfile(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Profile not found', gone: true };
+    game.entries = game.entries.filter((e) => e.playerId !== p.id);
+    for (const id of p.honses) {
+      const h = db.honses[id];
+      if (h) {
+        h.status = 'deleted'; // kept for the history board
+        h.ownerId = null;
+      }
+    }
+    delete db.players[p.id];
+    save();
+    console.log(`Deleted profile: ${p.name}`);
+    for (const c of clients) if (c.playerId === p.id) c.res.end();
+    broadcastWorld();
+    return {};
+  },
+
   // { token, honseId } -> buy a honse from your shop.
   // A negative price pays you carrots for taking it.
   buyHonse(body) {
@@ -640,6 +668,42 @@ const actions = {
     rollItemShop(p);
     save();
     return { me: publicMe(p), paid: cost };
+  },
+
+  // { token, honseId, key, x, y, rot } -> fit an item from your inventory
+  // into one of your honses, top-left corner at x, y.
+  place(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const h = p.honses.includes(body.honseId) && db.honses[body.honseId];
+    if (!h) return { error: 'That is not your honse' };
+    if (honseIsRacing(h.id)) return { error: 'Wait until the race is over' };
+    const key = String(body.key);
+    const i = p.inventory.indexOf(key);
+    if (i < 0) return { error: 'You do not have that item' };
+    const x = Math.round(Number(body.x));
+    const y = Math.round(Number(body.y));
+    const rot = ((Math.round(Number(body.rot)) % 4) + 4) % 4;
+    if (!RULES.canPlace(h, ITEMS, key, x, y, rot)) return { error: "Doesn't fit there" };
+    p.inventory.splice(i, 1);
+    h.items.push({ key, x, y, rot });
+    save();
+    return { me: publicMe(p) };
+  },
+
+  // { token, honseId, index } -> take an item back out into your inventory.
+  unplace(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const h = p.honses.includes(body.honseId) && db.honses[body.honseId];
+    if (!h) return { error: 'That is not your honse' };
+    if (honseIsRacing(h.id)) return { error: 'Wait until the race is over' };
+    const it = h.items[Number(body.index)];
+    if (!it) return { error: 'Nothing there' };
+    h.items.splice(Number(body.index), 1);
+    p.inventory.push(it.key);
+    save();
+    return { me: publicMe(p) };
   },
 
   // { token, honseId } -> enter a honse in the next race.

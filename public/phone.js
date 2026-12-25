@@ -13,6 +13,9 @@ const state = {
   stableMode: 'honses', // 'honses' or 'items'
   sel: {}, // selected entry per strip
   page: {}, // page number per strip
+  editing: null, // id of the honse open in the item editor
+  editItem: null, // item key picked in the editor
+  rot: 0, // rotation of the picked item, quarter turns
   busy: false,
 };
 
@@ -127,17 +130,25 @@ function connectLive() {
   state.live = live;
 }
 
-function forgetProfile(token) {
+// Deletes the profile on the server too: its honses leave the next race.
+async function forgetProfile(token) {
   const p = state.profiles.find((x) => x.token === token);
   if (!p) return;
-  const ok = confirm(
-    `Forget ${p.me.name} on this phone?\n\nTheir honses stay on the server, but this phone can't log back in as ${p.me.name}.`
-  );
+  const ok = confirm(`Delete ${p.me.name}?\n\nTheir honses and items are gone for good.`);
   if (!ok) return;
+  state.busy = true;
+  render();
+  const r = await api('deleteProfile', { token });
+  state.busy = false;
+  if (!r.ok && !r.gone) {
+    render();
+    return toast(r.error);
+  }
   state.profiles = state.profiles.filter((x) => x.token !== token);
   saveProfiles();
   if (localStorage.getItem(LS_CURRENT) === token) localStorage.removeItem(LS_CURRENT);
   render();
+  toast(`${p.me.name} deleted`);
 }
 
 // ---------- views ----------
@@ -145,6 +156,7 @@ function forgetProfile(token) {
 // become a strip of thumbnails (paged) with one detail panel below.
 
 const ITEMS = window.HONSE_ITEMS;
+const RULES = window.HONSE_RULES;
 const PAGE_SIZE = 5;
 
 const esc = (s) =>
@@ -176,14 +188,14 @@ function pickView() {
         <button class="play" data-act="play" data-token="${esc(p.token)}" ${state.busy ? 'disabled' : ''}>
           <span>${esc(p.me.name)}</span>${carrots(p.me.carrots)}
         </button>
-        <button class="ghost small" data-act="forget" data-token="${esc(p.token)}" aria-label="Forget ${esc(p.me.name)}">X</button>
+        <button class="ghost small" data-act="forget" data-token="${esc(p.token)}" aria-label="Delete ${esc(p.me.name)}">X</button>
       </div>`
     )
     .join('');
 
   const full = state.profiles.length >= MAX_PROFILES;
   const form = full
-    ? `<p class="muted">3 profiles max on this phone. Forget one to make another.</p>`
+    ? `<p class="muted">3 profiles max on this phone. Delete one to make another.</p>`
     : `<form id="newForm">
          <input type="text" id="newName" maxlength="20" placeholder="Your name" autocomplete="off" required>
          <button class="pink wide" type="submit" ${state.busy ? 'disabled' : ''}>Make profile</button>
@@ -222,7 +234,11 @@ const STATS = [
 // A honse drawn as its slot grid with a big H on top.
 function honseArt(h, maxPx = 96) {
   const cell = Math.max(4, Math.min(26, Math.floor(maxPx / Math.max(h.w, h.h))));
-  const slots = '<i></i>'.repeat(h.w * h.h);
+  const occ = RULES.occupancy(h, ITEMS);
+  const slots = occ
+    .flat()
+    .map((i) => (i < 0 ? '<i></i>' : `<i class="full" style="background:${esc(ITEMS[h.items[i].key].color)}"></i>`))
+    .join('');
   return `
     <div class="honse" style="--c:${esc(h.color)};--cell:${cell}px;--w:${h.w};--h:${h.h}">
       <div class="body">${slots}<b>H</b></div>
@@ -231,11 +247,12 @@ function honseArt(h, maxPx = 96) {
 }
 
 // An item drawn as its slot shape.
-function itemArt(key, cell = 18) {
+function itemArt(key, cell = 18, rot = 0) {
   const item = ITEMS[key];
-  const w = Math.max(...item.cells.map((c) => c[0])) + 1;
-  const h = Math.max(...item.cells.map((c) => c[1])) + 1;
-  const cells = item.cells
+  const shape = RULES.itemCells(ITEMS, key, rot);
+  const w = Math.max(...shape.map((c) => c[0])) + 1;
+  const h = Math.max(...shape.map((c) => c[1])) + 1;
+  const cells = shape
     .map(([x, y]) => `<i style="grid-column:${x + 1};grid-row:${y + 1}"></i>`)
     .join('');
   return `<div class="item-art" style="--c:${esc(item.color)};--cell:${cell}px;--w:${w};--h:${h}">${cells}</div>`;
@@ -262,10 +279,10 @@ function statChips(stats) {
 }
 
 // Item thumbnails: small items get bigger cells so they stay visible.
-function itemThumb(key) {
+function itemThumb(key, rot = 0) {
   const c = ITEMS[key].cells;
   const size = Math.max(...c.map((p) => Math.max(p[0], p[1]))) + 1;
-  return itemArt(key, Math.min(16, Math.floor(40 / size)));
+  return itemArt(key, Math.min(16, Math.floor(40 / size)), rot);
 }
 
 // A strip of thumbnails with paging arrows when there are more than fit.
@@ -313,11 +330,11 @@ function honseDetail(h, buy) {
             buy
               ? `<div class="buyrow">${priceTag(h.price)}
                  <button class="lime" data-act="buyHonse" data-id="${esc(h.id)}" ${short || state.busy ? 'disabled' : ''}>${short ? 'Too pricey' : 'Buy'}</button></div>`
-              : ''
+              : `<div class="buyrow"><span></span><button class="lime" data-act="edit" data-id="${esc(h.id)}">Fit items</button></div>`
           }
         </div>
       </div>
-      ${statBars(h.base)}
+      ${statBars(RULES.honseStats(h, ITEMS))}
     </div>`;
 }
 
@@ -378,11 +395,93 @@ function stableView() {
       const sel = selected('inv', keys);
       body =
         strip('inv', keys.map((k) => ({ id: k, thumb: itemThumb(k), badge: counts[k] > 1 ? `x${counts[k]}` : '' })), sel) +
-        itemDetail(sel, null, counts[sel]) +
-        `<p class="hint">Fitting items into honses comes in step 4.</p>`;
+        itemDetail(sel, null, counts[sel]);
     }
   }
   return `<section class="panel">${toggle}${body}</section>`;
+}
+
+// ----- Item editor: fit items into a honse -----
+
+function editorView() {
+  const me = state.me;
+  const h = me.honses.find((x) => x.id === state.editing);
+  if (!h) {
+    state.editing = null;
+    return stableView();
+  }
+  const occ = RULES.occupancy(h, ITEMS);
+  const cell = Math.max(18, Math.min(48, Math.floor(296 / h.w), Math.floor(176 / h.h)));
+
+  // The grid: empty slots place the picked item, item slots take it out.
+  const slots = [];
+  for (let y = 0; y < h.h; y++) {
+    for (let x = 0; x < h.w; x++) {
+      const i = occ[y][x];
+      if (i < 0) slots.push(`<button class="slot-cell" data-act="cell" data-x="${x}" data-y="${y}"></button>`);
+      else {
+        const it = h.items[i];
+        // Thick edges only where the item ends, so each item reads as one shape.
+        const same = (dx, dy) => occ[y + dy] && occ[y + dy][x + dx] === i;
+        const edges = [same(0, -1) ? 't' : '', same(1, 0) ? 'r' : '', same(0, 1) ? 'b' : '', same(-1, 0) ? 'l' : ''].join(' ');
+        slots.push(
+          `<button class="slot-cell full ${edges}" style="background:${esc(ITEMS[it.key].color)}" data-act="unplace" data-index="${i}"></button>`
+        );
+      }
+    }
+  }
+
+  // Your items, grouped, with the picked one shown at its rotation.
+  const counts = {};
+  for (const key of me.inventory) if (ITEMS[key]) counts[key] = (counts[key] || 0) + 1;
+  const keys = Object.keys(counts);
+  if (state.editItem && !counts[state.editItem]) state.editItem = null;
+  const tray = keys.length
+    ? strip(
+        'edit',
+        keys.map((k) => ({ id: k, thumb: itemThumb(k, k === state.editItem ? state.rot : 0), badge: counts[k] > 1 ? `x${counts[k]}` : '' })),
+        state.editItem
+      )
+    : `<p class="hint">No items left. Buy more in the Items tab.</p>`;
+
+  const picked = state.editItem ? ITEMS[state.editItem] : null;
+  const stats = RULES.honseStats(h, ITEMS);
+  return `
+    <section class="panel editor">
+      <div class="editor-head">
+        <button class="ghost small" data-act="back">Back</button>
+        <div class="name">${esc(h.name)}</div>
+      </div>
+      <div class="grid-wrap">
+        <div class="slot-grid" style="--c:${esc(h.color)};--cell:${cell}px;--w:${h.w};--h:${h.h}">${slots.join('')}<b>H</b></div>
+      </div>
+      <div class="stat-mini">${STATS.map(([key, label]) => `<span>${label} <b>${stats[key]}</b></span>`).join('')}</div>
+      <div class="tray-head">
+        <span class="mini-title">${picked ? esc(picked.name) : 'Pick an item'}</span>
+        <button class="small" data-act="rotate" ${picked ? '' : 'disabled'}>Rotate</button>
+      </div>
+      ${tray}
+      <p class="hint">${picked ? 'Tap a slot to place it there.' : 'Tap an item in the honse to take it out.'}</p>
+    </section>`;
+}
+
+async function placeItem(x, y) {
+  const h = state.me.honses.find((hh) => hh.id === state.editing);
+  if (!state.editItem) return toast('Pick an item first');
+  if (!RULES.canPlace(h, ITEMS, state.editItem, x, y, state.rot)) return toast("Doesn't fit there");
+  state.busy = true;
+  const r = await api('place', { honseId: h.id, key: state.editItem, x, y, rot: state.rot });
+  state.busy = false;
+  if (r.me) setMe(r.me);
+  else toast(r.error);
+}
+
+async function unplaceItem(index) {
+  state.busy = true;
+  const r = await api('unplace', { honseId: state.editing, index });
+  state.busy = false;
+  if (r.me) setMe(r.me);
+  else toast(r.error);
 }
 
 // ----- Honse store -----
@@ -435,7 +534,7 @@ function itemStoreView() {
 function homeView() {
   const me = state.me;
   const views = { stable: stableView, honses: honseStoreView, items: itemStoreView, race: raceView };
-  const body = (views[state.tab] || stableView)();
+  const body = state.tab === 'stable' && state.editing ? editorView() : (views[state.tab] || stableView)();
   return `
     <div class="screen">
       <header class="topbar">
@@ -603,12 +702,33 @@ app.addEventListener('click', (e) => {
     case 'switch': return switchProfile();
     case 'tab':
       state.tab = d.tab;
+      state.editing = null;
       return render();
+    case 'edit':
+      state.editing = d.id;
+      state.editItem = null;
+      state.rot = 0;
+      return render();
+    case 'back':
+      state.editing = null;
+      return render();
+    case 'rotate':
+      state.rot = (state.rot + 1) % 4;
+      return render();
+    case 'cell':
+      if (state.busy) return;
+      return placeItem(Number(d.x), Number(d.y));
+    case 'unplace':
+      if (state.busy) return;
+      return unplaceItem(Number(d.index));
     case 'mode':
       state.stableMode = d.mode;
       return render();
     case 'sel':
-      state.sel[d.group] = d.id;
+      if (d.group === 'edit') {
+        if (state.editItem !== d.id) state.rot = 0;
+        state.editItem = d.id;
+      } else state.sel[d.group] = d.id;
       return render();
     case 'page':
       state.page[d.group] = Math.max(0, (state.page[d.group] || 0) + Number(d.dir));
