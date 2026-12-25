@@ -55,6 +55,7 @@ function loadDb() {
 
 let saveTimer = null;
 function save() {
+  queueBoard(); // whatever changed may have moved the leaderboard
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const tmp = DATA_FILE + '.tmp';
@@ -674,6 +675,50 @@ function broadcastWorld() {
   for (const c of clients) sseSend(c.res, 'world', world);
 }
 
+// ----- the board: leaderboard and honse history -----
+
+const HISTORY_MAX = 50;
+
+function boardState() {
+  const players = Object.values(db.players)
+    .sort((a, b) => b.carrots - a.carrots || a.name.localeCompare(b.name))
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      carrots: p.carrots,
+      honses: p.honses.map((id) => db.honses[id]).filter(Boolean).map((h) => h.name),
+    }));
+  // Tied carrots share a rank.
+  players.forEach((p, i) => (p.rank = i && players[i - 1].carrots === p.carrots ? players[i - 1].rank : i + 1));
+
+  // The winningest honses of all time, including ones that left the game.
+  const history = Object.values(db.honses)
+    .filter((h) => h.races > 0)
+    .sort((a, b) => (b.wins || 0) - (a.wins || 0) || (b.earnings || 0) - (a.earnings || 0) || a.races - b.races)
+    .slice(0, HISTORY_MAX)
+    .map((h) => ({
+      id: h.id, name: h.name, w: h.w, h: h.h, color: h.color, color2: h.color2, crazy: h.crazy,
+      owner: h.ownerName, status: h.status,
+      wins: h.wins || 0, races: h.races, kills: h.kills || 0, earnings: h.earnings || 0,
+    }));
+  return { players, history };
+}
+
+// Sent on its own event, shortly after a change and only if it differs.
+let boardTimer = null;
+let lastBoard = '';
+function queueBoard() {
+  if (boardTimer) return;
+  boardTimer = setTimeout(() => {
+    boardTimer = null;
+    const board = boardState();
+    const text = JSON.stringify(board);
+    if (text === lastBoard) return;
+    lastBoard = text;
+    for (const c of clients) sseSend(c.res, 'board', board);
+  }, 300);
+}
+
 function pushMe(playerId) {
   const p = db.players[playerId];
   if (!p) return;
@@ -701,6 +746,7 @@ function handleEvents(req, res, query) {
     broadcastWorld(); // online list changed
   });
   broadcastWorld();
+  sseSend(res, 'board', boardState());
   if (p) sseSend(res, 'me', publicMe(p));
 }
 

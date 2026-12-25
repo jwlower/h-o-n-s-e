@@ -9,6 +9,10 @@ let world = null;
 let worldAt = 0;
 let frames = { prev: null, cur: null }; // race positions, interpolated between
 let showSponsors = false;
+let board = null; // { players, history }
+let showBoard = false;
+let boardTimer = null;
+const BOARD_MS = 15000; // leaderboard stays up this long after the results
 let showQr = false;
 let qrFor = null; // the address the QR code currently shows
 
@@ -49,8 +53,22 @@ live.addEventListener('world', (e) => {
   if (world.phase === 'racing' && prevPhase !== 'racing') {
     frames = { prev: null, cur: null };
     showSponsors = false;
+    showBoard = false;
     showQr = false;
   }
+  // Results are done: show the leaderboard for a bit.
+  if (world.phase === 'lobby' && prevPhase === 'results') {
+    showBoard = true;
+    clearTimeout(boardTimer);
+    boardTimer = setTimeout(() => {
+      showBoard = false;
+      renderPanels();
+    }, BOARD_MS);
+  }
+  renderPanels();
+});
+live.addEventListener('board', (e) => {
+  board = JSON.parse(e.data);
   renderPanels();
 });
 live.addEventListener('frame', (e) => {
@@ -98,6 +116,9 @@ function renderPanels() {
     .map((s) => `<div class="sponsor"><div><b>${esc(s.goal)}</b><div class="muted">${esc(s.brand)}</div></div>${payout(s.payout)}</div>`)
     .join('');
   $('showSponsorsBtn').textContent = showSponsors ? 'Hide' : 'Show';
+
+  $('showBoardBtn').textContent = showBoard ? 'Hide board' : 'Board';
+  $('showBoardBtn').disabled = world.phase !== 'lobby';
 
   // Every player, with the honses they've entered for the next race.
   const byPlayer = {};
@@ -158,6 +179,21 @@ function renderOverlay() {
       .join('');
     el.innerHTML = `<div class="card"><h1>Race ${world.raceNo} results</h1>${rows}${sponsorRows ? `<div class="sponsor-wins">${sponsorRows}</div>` : ''}</div>`;
     el.hidden = false;
+  } else if (showBoard && board && world.phase === 'lobby') {
+    const rows = board.players
+      .map(
+        (p) => `
+        <div class="leader ${p.rank === 1 ? 'first' : ''}">
+          <span class="place">#${p.rank}</span>
+          <div class="leader-info"><b>${esc(p.name)}</b><span>${p.honses.map(esc).join(', ') || 'No honses'}</span></div>
+          <span class="payout ${p.carrots < 0 ? 'neg' : ''}">${p.carrots}</span>
+        </div>`
+      )
+      .join('');
+    // Two columns once there are more players than one column can hold.
+    const n = board.players.length;
+    el.innerHTML = `<div class="card board-card"><h1>Leaderboard</h1><div class="leaders ${n > 8 ? 'two' : ''}" style="--rows:${Math.ceil(n / 2)}">${rows || '<p>Nobody yet. Join on your phone!</p>'}</div></div>`;
+    el.hidden = false;
   } else if (showSponsors && world.phase === 'lobby') {
     const rows = world.sponsors
       .map((s) => `<div class="big-sponsor"><div><b>${esc(s.goal)}</b><span class="muted">${esc(s.brand)}</span></div>${payout(s.payout)}</div>`)
@@ -178,6 +214,15 @@ $('autoBtn').onclick = () => host('hostAuto', { races: $('autoRaces').value, min
 $('stopBtn').onclick = () => host('hostStop');
 $('showSponsorsBtn').onclick = () => {
   showSponsors = !showSponsors;
+  showBoard = false;
+  renderPanels();
+};
+
+$('showBoardBtn').onclick = () => {
+  clearTimeout(boardTimer);
+  showBoard = !showBoard;
+  showSponsors = false;
+  showQr = false;
   renderPanels();
 };
 

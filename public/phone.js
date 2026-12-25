@@ -16,6 +16,8 @@ const state = {
   editing: null, // id of the honse open in the item editor
   petting: null, // id of the honse open in the pet zone
   raceMode: 'enter', // 'enter' or 'bet'
+  board: null, // { players, history } from the server
+  boardMode: 'players', // 'players' or 'history'
   deal: null, // open deals screen
   tradeKind: 'honse',
   dealTo: null, // player id for trades and gifts
@@ -122,6 +124,7 @@ function switchProfile() {
   state.token = null;
   state.me = null;
   state.world = null;
+  state.board = null;
   if (state.live) state.live.close();
   state.live = null;
   localStorage.removeItem(LS_CURRENT);
@@ -137,6 +140,10 @@ function connectLive() {
     state.world = JSON.parse(e.data);
     state.worldAt = Date.now();
     render();
+  });
+  live.addEventListener('board', (e) => {
+    state.board = JSON.parse(e.data);
+    if (state.tab === 'board') render();
   });
   live.addEventListener('me', (e) => setMe(JSON.parse(e.data)));
   state.live = live;
@@ -231,7 +238,7 @@ const TABS = [
   ['items', 'Items', true],
   ['race', 'Race', true],
   ['deals', 'Deals', true],
-  ['board', 'Board', false],
+  ['board', 'Board', true],
 ];
 
 const STATS = [
@@ -613,7 +620,7 @@ function itemStoreView() {
 
 function homeView() {
   const me = state.me;
-  const views = { stable: stableView, honses: honseStoreView, items: itemStoreView, race: raceView, deals: dealsView };
+  const views = { stable: stableView, honses: honseStoreView, items: itemStoreView, race: raceView, deals: dealsView, board: boardView };
   let body;
   if (state.tab === 'stable' && state.editing) body = editorView();
   else if (state.tab === 'stable' && state.petting) body = petView();
@@ -944,6 +951,70 @@ function openEmail(e) {
   a.click();
 }
 
+// ----- Board: leaderboard and honse history -----
+
+const GONE = { glued: 'glued', emailed: 'emailed away', deleted: 'retired' };
+
+function signed(n) {
+  return `${n > 0 ? '+' : ''}${n}`;
+}
+
+function boardView() {
+  const b = state.board;
+  const mode = state.boardMode;
+  const toggle = `
+    <div class="seg">
+      <button class="${mode === 'players' ? 'on' : ''}" data-act="boardMode" data-mode="players">Leaderboard</button>
+      <button class="${mode === 'history' ? 'on' : ''}" data-act="boardMode" data-mode="history">History</button>
+    </div>`;
+  if (!b) return `<section class="panel">${toggle}${empty('Connecting...')}</section>`;
+  const list = mode === 'players' ? b.players : b.history;
+  if (!list.length) return `<section class="panel">${toggle}${empty('No honse has raced yet.')}</section>`;
+
+  // As many rows as this phone has room for, the rest on more pages.
+  const group = 'board-' + mode;
+  const size = Math.max(3, Math.floor((window.innerHeight - 270) / 58));
+  const pages = Math.ceil(list.length / size);
+  const page = Math.min(state.page[group] || 0, pages - 1);
+  const start = page * size;
+  const rows = list
+    .slice(start, start + size)
+    .map((x, i) => (mode === 'players' ? playerRow(x) : historyRow(x, start + i + 1)))
+    .join('');
+  const pager =
+    pages > 1
+      ? `<div class="offer-pages"><button class="arrow" data-act="page" data-group="${group}" data-dir="-1" ${page ? '' : 'disabled'}>&lt;</button>
+         ${page + 1} / ${pages}
+         <button class="arrow" data-act="page" data-group="${group}" data-dir="1" ${page < pages - 1 ? '' : 'disabled'}>&gt;</button></div>`
+      : '';
+  return `<section class="panel">${toggle}<div class="board">${rows}</div>${pager}</section>`;
+}
+
+function playerRow(p) {
+  return `
+    <div class="board-row ${p.id === state.me.id ? 'mine' : ''}">
+      <span class="rank">${p.rank}</span>
+      <div class="board-info"><div class="name">${esc(p.name)}</div>
+        <div class="muted">${p.honses.length ? p.honses.map(esc).join(', ') : 'No honses'}</div></div>
+      ${carrots(p.carrots)}
+    </div>`;
+}
+
+function historyRow(h, rank) {
+  const mine = state.me.honses.some((x) => x.id === h.id);
+  const gone = GONE[h.status];
+  return `
+    <div class="board-row ${mine ? 'mine' : ''}">
+      <span class="rank">${rank}</span>
+      <div class="board-art ${gone ? 'gone' : ''}">${honseArt({ ...h, items: [] }, 28)}</div>
+      <div class="board-info"><div class="name">${esc(h.name)}</div>
+        <div class="muted">${esc(h.owner || '?')}${gone ? `, ${gone}` : ''}</div></div>
+      <div class="board-nums"><b>${h.wins} win${h.wins === 1 ? '' : 's'}</b>
+        <span>${h.races} race${h.races === 1 ? '' : 's'}, ${h.kills} KO</span>
+        <span>${signed(h.earnings)} carrots</span></div>
+    </div>`;
+}
+
 // ----- Race: status, sponsors, enter your honses -----
 
 function clock(ms) {
@@ -1245,6 +1316,9 @@ app.addEventListener('click', (e) => {
     case 'buyHonse': return buyHonse(d.id);
     case 'buyItem': return buyItem(d.id);
     case 'reshuffle': return reshuffle();
+    case 'boardMode':
+      state.boardMode = d.mode;
+      return render();
     case 'raceMode':
       state.raceMode = d.mode;
       return render();

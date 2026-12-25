@@ -829,6 +829,48 @@ textarea.code {
   padding: 6px 8px;
 }
 
+/* ---------- board ---------- */
+
+.board {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.board-row {
+  flex: none;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 3px solid var(--ink);
+  background: #fff;
+  padding: 0 8px;
+}
+
+.board-row.mine { background: var(--bg); }
+.board-row .rank { flex: none; min-width: 22px; text-align: center; font: 900 18px var(--chunky); }
+.board-info { flex: 1; min-width: 0; }
+
+.board-info .name, .board-info .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-info .name { font-size: 15px; }
+.board-info .muted { font-size: 12px; }
+.board-art { flex: 0 0 36px; display: flex; justify-content: center; }
+.board-art.gone { opacity: 0.4; filter: grayscale(1); }
+.board-art .honse .body { border-width: 2px; box-shadow: none; }
+.board-art .honse .legs span { width: 3px; height: 4px; }
+.board-nums { flex: none; text-align: right; font-size: 11px; line-height: 1.2; }
+.board-nums b { font: 900 13px var(--chunky); }
+.board-nums span { display: block; }
+
 /* ---------- race tab ---------- */
 
 .race-status {

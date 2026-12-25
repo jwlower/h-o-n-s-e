@@ -38,7 +38,7 @@ The economy runs on small numbers.
 
 | Thing | Carrots |
 |---|---|
-| Starting carrots | 15 |
+| Starting carrots | 30 |
 | Honse prices | -1 to 20 |
 | Crazy honses and items (only when you are in debt) | -5 to 0 |
 | Sponsor payouts | -1 to 20 each |

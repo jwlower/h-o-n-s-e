@@ -300,6 +300,18 @@ button.wide { width: 100%; font-size: 18px; padding: 10px; }
 .overlay .result.first { font-size: 30px; }
 .overlay .result.first .place { color: var(--orange); }
 
+.overlay .board-card { width: 85%; padding: 14px 22px; }
+.overlay .board-card h1 { margin-bottom: 8px; }
+.leaders { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 28px; }
+.leaders.two { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(var(--rows), auto); grid-auto-flow: column; }
+.leader { display: flex; align-items: center; gap: 12px; padding: 2px 0; min-width: 0; }
+.leader .place { flex: none; width: 46px; text-align: right; font: 900 20px var(--chunky); }
+.leader.first .place { color: var(--orange); }
+.leader-info { flex: 1; min-width: 0; line-height: 1.2; }
+.leader-info b, .leader-info span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leader-info b { font: 900 18px var(--chunky); }
+.leader-info span { font-size: 13px; opacity: 0.7; }
+
 .overlay .qr-card { pointer-events: auto; text-align: center; min-width: 0; }
 .overlay .qr-card svg { width: min(60vh, 420px); height: min(60vh, 420px); display: block; margin: 0 auto; }
 .qr-url { font: 900 28px var(--chunky); margin-top: 10px; }
