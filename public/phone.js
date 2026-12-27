@@ -19,7 +19,11 @@ const state = {
   reportAt: 0, // which report: 0 is the latest race
   raceMode: 'enter', // 'enter' or 'bet'
   board: null, // { players, history } from the server
-  boardMode: 'players', // 'players' or 'history'
+  boardMode: 'players', // 'players', 'history' or 'grave'
+  graveMode: 'dead', // 'dead' or 'knocked'
+  vet: null, // id of the dead honse at the vet
+  younger: 0, // years to take off when reviving
+  reviveMix: 0, // shuffles the words on the revive buttons
   deal: null, // open deals screen
   tradeKind: 'honse',
   dealTo: null, // player id for trades and gifts
@@ -1249,23 +1253,28 @@ function boardView() {
   const b = state.board;
   const mode = state.boardMode;
   const toggle = `
-    <div class="seg">
+    <div class="seg small-seg">
       <button class="${mode === 'players' ? 'on' : ''}" data-act="boardMode" data-mode="players">Leaderboard</button>
       <button class="${mode === 'history' ? 'on' : ''}" data-act="boardMode" data-mode="history">History</button>
+      <button class="${mode === 'grave' ? 'on' : ''}" data-act="boardMode" data-mode="grave">Graveyard</button>
     </div>`;
   if (!b) return `<section class="panel">${toggle}${empty('Connecting...')}</section>`;
+  if (mode === 'grave') return graveView(toggle, b);
   const list = mode === 'players' ? b.players : b.history;
   if (!list.length) return `<section class="panel">${toggle}${empty('No honse has raced yet.')}</section>`;
+  return `<section class="panel">${toggle}${boardRows('board-' + mode, list, mode === 'players' ? playerRow : historyRow, 270)}</section>`;
+}
 
-  // As many rows as this phone has room for, the rest on more pages.
-  const group = 'board-' + mode;
-  const size = Math.max(3, Math.floor((window.innerHeight - 270) / 58));
+// As many rows as this phone has room for, the rest on more pages. `used` is
+// the height everything else on the screen takes.
+function boardRows(group, list, row, used) {
+  const size = Math.max(3, Math.floor((window.innerHeight - used) / 58));
   const pages = Math.ceil(list.length / size);
   const page = Math.min(state.page[group] || 0, pages - 1);
   const start = page * size;
   const rows = list
     .slice(start, start + size)
-    .map((x, i) => (mode === 'players' ? playerRow(x) : historyRow(x, start + i + 1)))
+    .map((x, i) => row(x, start + i + 1))
     .join('');
   const pager =
     pages > 1
@@ -1273,7 +1282,76 @@ function boardView() {
          ${page + 1} / ${pages}
          <button class="arrow" data-act="page" data-group="${group}" data-dir="1" ${page < pages - 1 ? '' : 'disabled'}>&gt;</button></div>`
       : '';
-  return `<section class="panel">${toggle}<div class="board">${rows}</div>${pager}</section>`;
+  return `<div class="board">${rows}</div>${pager}`;
+}
+
+// Every honse that died, yours first, and the ones that were only knocked out.
+function graveView(toggle, b) {
+  if (state.vet && myDead(state.vet)) return vetView(myDead(state.vet));
+  const mode = state.graveMode;
+  const dead = [...b.dead.filter((h) => myDead(h.id)), ...b.dead.filter((h) => !myDead(h.id))];
+  const list = mode === 'dead' ? dead : b.knocked;
+  return `
+    <section class="panel">
+      ${toggle}
+      <div class="seg">
+        <button class="${mode === 'dead' ? 'on' : ''}" data-act="graveMode" data-mode="dead">Dead (${dead.length})</button>
+        <button class="${mode === 'knocked' ? 'on' : ''}" data-act="graveMode" data-mode="knocked">Knocked out (${b.knocked.length})</button>
+      </div>
+      ${list.length ? boardRows('grave-' + mode, list, graveRow, 320) : empty(mode === 'dead' ? 'Nobody has died yet.' : 'Nobody has been knocked out yet.')}
+    </section>`;
+}
+
+// Every revive button gets one of these. They change each time the graveyard
+// is opened, but not while you're looking at it.
+const REVIVE_WORDS = ['Un-embalm', 'Exhume', 'Excavate', 'Re-live', 'Un-unalive', 'Un-deadify'];
+function reviveWord(id) {
+  let n = state.reviveMix;
+  for (const c of id) n = (n * 31 + c.charCodeAt(0)) % 9973;
+  return REVIVE_WORDS[n % REVIVE_WORDS.length];
+}
+
+const myDead = (id) => (state.me.grave || []).find((h) => h.id === id);
+
+function graveRow(h) {
+  const dead = state.graveMode === 'dead';
+  const mine = dead ? myDead(h.id) : state.me.honses.some((x) => x.id === h.id);
+  const when = dead ? (h.race ? `, race ${h.race}` : '') : `, last in race ${h.race}`;
+  return `
+    <div class="board-row ${mine ? 'mine' : ''}">
+      <div class="board-art ${dead ? 'gone' : ''}">${honseArt({ ...h, items: [] }, 28)}</div>
+      <div class="board-info"><div class="name">${esc(h.name)}</div>
+        <div class="muted">${esc(h.owner || '?')}${when}</div></div>
+      ${dead ? (mine ? `<button class="lime small" data-act="vet" data-id="${esc(h.id)}">${reviveWord(h.id)}</button>` : '') : `<div class="board-nums"><b>${h.times} time${h.times === 1 ? '' : 's'}</b></div>`}
+    </div>`;
+}
+
+// The vet un-embalms a dead honse for a price. It comes back older, and this
+// is the only place to pay to make a honse younger.
+function vetView(h) {
+  const age = RULES.reviveAge(h);
+  const younger = Math.min(state.younger, age);
+  const price = RULES.revivePrice(h, younger);
+  const short = state.me.carrots < price;
+  return `
+    <section class="panel">
+      <div class="editor-head">
+        <button class="ghost small" data-act="back">Back</button>
+        <div class="name">The vet</div>
+      </div>
+      ${honseDetail(h)}
+      <div class="panel-foot">
+        <div class="vet-age">
+          <span>Comes back at age <b>${age - younger}</b></span>
+          <div class="stepper">
+            <button data-act="younger" data-n="${younger + 1}" ${younger < age ? '' : 'disabled'}>-</button>
+            <button data-act="younger" data-n="${younger - 1}" ${younger > 0 ? '' : 'disabled'}>+</button>
+          </div>
+        </div>
+        <p class="hint">Each year younger: ${RULES.REVIVE_YEAR_COST} carrots. Its items are gone.</p>
+        <button class="lime wide" data-act="revive" data-id="${esc(h.id)}" data-n="${younger}" ${short || state.busy ? 'disabled' : ''}>${short ? `Too pricey: ${price} carrots` : `${reviveWord(h.id)} for ${price} carrots`}</button>
+      </div>
+    </section>`;
 }
 
 function playerRow(p) {
@@ -1422,10 +1500,9 @@ function raceView() {
 
 // ----- Race report: what each race did to a honse -----
 
-// Newest first. A honse that died is gone from the stable, but its last race
-// is still in the results.
+// Newest first. A honse that died is in the graveyard, reports and all.
 function reportsFor(id) {
-  const h = state.me.honses.find((x) => x.id === id);
+  const h = state.me.honses.find((x) => x.id === id) || myDead(id);
   if (h) return h.log || [];
   const r = ((state.world && state.world.results) || []).find((x) => x.id === id && x.ownerId === state.me.id);
   return r && r.report ? [r.report] : [];
@@ -1437,7 +1514,7 @@ function reportView() {
   const at = Math.min(state.reportAt, list.length - 1);
   const x = list[at];
   const raced = ((state.world && state.world.results) || []).filter((r) => r.ownerId === state.me.id && r.report);
-  const h = state.me.honses.find((y) => y.id === id) || raced.find((r) => r.id === id);
+  const h = state.me.honses.find((y) => y.id === id) || myDead(id) || raced.find((r) => r.id === id);
   const how = x.dead ? 'died' : x.ko ? 'knocked out' : `#${x.place} of ${x.count}`;
 
   // From the race tab: switch between the honses you sent.
@@ -1569,6 +1646,8 @@ app.addEventListener('click', (e) => {
       state.editing = null;
       state.report = null;
       state.petting = null;
+      state.vet = null;
+      state.reviveMix = Math.floor(Math.random() * 9973);
       state.deal = null;
       return render();
     case 'deal':
@@ -1680,6 +1759,7 @@ app.addEventListener('click', (e) => {
       }
       state.editing = null;
       state.petting = null;
+      state.vet = null;
       return render();
     case 'rotate':
       if (state.editSel !== null) return state.busy ? undefined : rotatePlaced(state.editSel);
@@ -1705,7 +1785,30 @@ app.addEventListener('click', (e) => {
     case 'reshuffle': return reshuffle();
     case 'boardMode':
       state.boardMode = d.mode;
+      state.reviveMix = Math.floor(Math.random() * 9973);
       return render();
+    case 'graveMode':
+      state.graveMode = d.mode;
+      return render();
+    case 'vet':
+      state.vet = d.id;
+      state.younger = 0;
+      return render();
+    case 'younger':
+      state.younger = Number(d.n);
+      return render();
+    case 'revive':
+      if (state.busy) return;
+      return dealCall('revive', { honseId: d.id, younger: Number(d.n) }, (r) => {
+        // Show it back in the stable.
+        state.vet = null;
+        state.tab = 'stable';
+        state.stableMode = 'honses';
+        state.sel.stable = d.id;
+        state.page.stable = Math.floor(state.me.honses.findIndex((h) => h.id === d.id) / PAGE_SIZE);
+        render();
+        toast(`${r.name} is back from the dead`);
+      });
     case 'raceMode':
       state.raceMode = d.mode;
       return render();

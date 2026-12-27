@@ -96,8 +96,15 @@
   const MAX_AGE = 10;
   const tooOld = (h) => (h.age || 0) >= MAX_AGE;
 
+  // The vet can un-embalm a dead honse. It comes back older, but never too old
+  // to race, and each year taken off costs extra.
+  const REVIVE_YEARS = 3;
+  const REVIVE_YEAR_COST = 5;
+  const reviveAge = (h) => Math.min(MAX_AGE - 1, (h.age || 0) + REVIVE_YEARS);
+  const revivePrice = (h, younger) => 15 + 2 * gluePrice(h) + REVIVE_YEAR_COST * younger;
+
   // How much a race ages this honse, items included. Can be negative.
   const yearsPerRace = (h, items) => (h.items || []).reduce((sum, it) => sum + ((items[it.key] && items[it.key].age) || 0), 1);
 
-  root.HONSE_RULES = { MAX_AGE, tooOld, yearsPerRace, betPays, gluePrice, strength, stakes, STATS, rotateCells, itemCells, occupancy, canPlace, honseStats };
+  root.HONSE_RULES = { MAX_AGE, tooOld, yearsPerRace, REVIVE_YEAR_COST, reviveAge, revivePrice, betPays, gluePrice, strength, stakes, STATS, rotateCells, itemCells, occupancy, canPlace, honseStats };
 })(typeof module !== 'undefined' ? module.exports : window);

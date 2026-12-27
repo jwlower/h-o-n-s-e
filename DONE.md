@@ -32,6 +32,8 @@ All 8 steps of the original plan are built, and so is the real race that was mea
 
 - Honses that learn, aging, and the happy farm.
 - Knocked out honses go back to their owners for free, and keep what they learned.
+- The graveyard, on the Board tab: every honse that died, and the ones that were only knocked out.
+- Reviving: the vet brings back your dead honses for a big price, 3 years older. Paying more makes them younger.
 - Race reports: stats gained and items lost, for each honse's last 10 races.
 
 **Items and combos**

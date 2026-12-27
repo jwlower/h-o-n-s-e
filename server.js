@@ -344,6 +344,7 @@ function publicMe(p) {
     inventory: p.inventory,
     wiped: isWiped(p),
     farm: farmOf(p).map((h) => ({ id: h.id, name: h.name, w: h.w, h: h.h, color: h.color, color2: h.color2, crazy: h.crazy, items: [], age: h.age })),
+    grave: graveOf(p),
     friends: p.friends,
     offersIn: db.offers.filter((o) => o.toId === p.id).map(offerInfo),
     offersOut: db.offers.filter((o) => o.fromId === p.id).map(offerInfo),
@@ -479,6 +480,10 @@ function honseFromCode(code) {
 // after every race.
 const FARM_CARROTS = 1;
 const farmOf = (p) => Object.values(db.honses).filter((h) => h.status === 'farm' && h.farmerId === p.id);
+
+// This player's dead honses, newest first. They can pay the vet to revive them.
+const byDeath = (a, b) => (b.diedRace || 0) - (a.diedRace || 0);
+const graveOf = (p) => Object.values(db.honses).filter((h) => h.status === 'dead' && h.graveOwnerId === p.id).sort(byDeath);
 
 // Take a honse out of its owner's stable (glue, email). Pulls it from the race.
 function removeHonse(p, h, status) {
@@ -858,7 +863,19 @@ function boardState() {
       owner: h.ownerName, status: h.status,
       wins: h.wins || 0, races: h.races, kills: h.kills || 0, earnings: h.earnings || 0,
     }));
-  return { players, history };
+
+  // The graveyard: every dead honse, and the living ones that were only knocked out.
+  const looks = (h) => ({ id: h.id, name: h.name, w: h.w, h: h.h, color: h.color, color2: h.color2, crazy: h.crazy, owner: h.ownerName });
+  const all = Object.values(db.honses);
+  const dead = all
+    .filter((h) => h.status === 'dead')
+    .sort(byDeath)
+    .map((h) => ({ ...looks(h), race: h.diedRace || null }));
+  const knocked = all
+    .filter((h) => h.knockouts && (h.status === 'stable' || h.status === 'farm'))
+    .sort((a, b) => b.koRace - a.koRace)
+    .map((h) => ({ ...looks(h), race: h.koRace, times: h.knockouts }));
+  return { players, history, dead, knocked };
 }
 
 // Sent on its own event, shortly after a change and only if it differs.
@@ -1310,6 +1327,10 @@ function settle(order) {
     const before = RULES.honseStats(h, ITEMS);
     const had = h.items.map((it) => it.key);
     if (!r.diedAt) {
+      if (r.outAt) {
+        h.knockouts = (h.knockouts || 0) + 1;
+        h.koRace = game.raceNo;
+      }
       p.inventory.push(...r.grabbed);
       r.learned = learn(h, r, order.indexOf(r), order.length);
       h.age = Math.max(0, h.age + RULES.yearsPerRace(h, ITEMS));
@@ -1330,6 +1351,8 @@ function settle(order) {
     logRace(h, r, place, order.length, before, had);
     h.items = [];
     removeHonse(p, h, 'dead');
+    h.graveOwnerId = p.id;
+    h.diedRace = game.raceNo;
     if (isWiped(p)) {
       p.shop = [];
       fillHonseShop(p);
@@ -1819,6 +1842,28 @@ const actions = {
     return { me: publicMe(p), name: h.name };
   },
 
+  // { token, honseId, younger } -> pay the vet to un-embalm one of your dead
+  // honses. It comes back older, minus the `younger` years you pay extra for.
+  revive(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    const h = graveOf(p).find((x) => x.id === body.honseId);
+    if (!h) return { error: 'That honse is not in your graveyard' };
+    const age = RULES.reviveAge(h);
+    const younger = clamp(Math.round(Number(body.younger)) || 0, 0, age);
+    const price = RULES.revivePrice(h, younger);
+    if (p.carrots < price) return { error: `Not enough carrots: the vet wants ${price}` };
+    p.carrots -= price;
+    h.age = age - younger;
+    delete h.graveOwnerId;
+    delete h.diedRace;
+    giveHonse(p, h);
+    save();
+    broadcastWorld();
+    console.log(`${p.name} revived ${h.name} for ${price}`);
+    return { me: publicMe(p), name: h.name, price };
+  },
+
   // { token, honseId } -> take a honse out of your stable as an email code.
   emailHonse(body) {
     const p = byToken(body.token);
@@ -1990,6 +2035,21 @@ for (const p of Object.values(db.players)) if (p.honses.length) p.owned = true;
 // Honses from before aging existed.
 for (const h of Object.values(db.honses)) if (!Number.isFinite(h.age)) h.age = 3;
 for (const p of Object.values(db.players)) for (const h of p.shop || []) if (!Number.isFinite(h.age)) h.age = 3;
+// Honses from before the graveyard: match the dead to their owners by name,
+// and get what can be known about knockouts from their race reports.
+for (const h of Object.values(db.honses)) {
+  const log = h.log || [];
+  if (h.status === 'dead' && !h.graveOwnerId) {
+    const owner = Object.values(db.players).find((p) => p.name === h.ownerName);
+    if (owner) h.graveOwnerId = owner.id;
+    if (log.length && log[0].dead) h.diedRace = log[0].raceNo;
+  }
+  const kos = log.filter((x) => x.ko && !x.dead);
+  if (h.knockouts === undefined && kos.length) {
+    h.knockouts = kos.length;
+    h.koRace = kos[0].raceNo;
+  }
+}
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');

@@ -178,7 +178,8 @@ Each item maps to one effect, so 149 items do not need 149 separate pieces of co
 - The race is a chaotic mess. Item effects and bumps should make it hard to predict a winner, even with good stats.
 - Honses bounce along as their actual rectangle shapes with names and HP bars.
 - Honses next to each other bump. Hits do damage and slow the target. A honse at 0 HP is knocked out: it is out of the race and just sits there, but it lives, ages and learns, and goes back to its stable. Only a lethal item can kill a honse for good. Bumps, fire and the crowd never do. A dead honse drops all its items on the track. A knocked out one only drops some: each item has a 35% to 90% chance to stay, higher with more Shoe and Horse, and with 2 items or more it always keeps at least one. Any honse that runs over a dropped item takes it. Items nobody takes are gone.
-- Players whose last honse died can only buy crappy honses.
+- Players whose last honse died can only buy crappy honses, or pay to revive a dead one.
+- A dead honse goes to the graveyard. Its owner can pay the vet to bring it back, for 15 carrots plus twice its glue price. It comes back with its stats but no items, 3 years older (9 at most). Each year younger costs 5 more. This is the only way to pay for a younger honse. The button's word is random: Exhume, Un-deadify, and so on.
 - Stronger honse, stronger reward, stronger risk: strong honses win up to 10x the prizes, take more damage, and get things thrown at them by the crowd.
 - Honses that live learn from the race: base stats and glue price go up. Losers and weak honses learn more, as a catch-up mechanic.
 - Each honse keeps a report of its last 10 races: stats before and after, what it learned, what its item changes did to its stats, and the items it lost, used up and found. Players open it from the race tab after a race, or from the honse in their stable.
@@ -223,7 +224,7 @@ A starting set of nonsense, all of it in the game. More get added as items need 
 5. **Item store**: your 8 items for sale, reshuffle button with its current cost.
 6. **Race**: countdown timer, enter or pull out up to 2 honses, place bets, see sponsor goals, last results.
 7. **Deals**: trade honses and items, gift carrots, sell items to the AI buyer, glue factory, auction house, friend wall, happy farm.
-8. **Board**: leaderboard and history.
+8. **Board**: leaderboard, history, and the graveyard (the dead, with a revive button on yours, and honses that were only knocked out).
 
 ## 11. Deals
 

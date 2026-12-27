@@ -921,6 +921,10 @@ textarea.code {
 .board-nums b { font: 900 13px var(--chunky); }
 .board-nums span { display: block; }
 
+.board-row button { flex: none; }
+.vet-age { display: flex; align-items: center; justify-content: space-between; font: 900 16px var(--chunky); }
+.vet-age .stepper button { width: 44px; margin: 0; }
+
 /* ---------- race tab ---------- */
 
 .race-top { display: flex; gap: 8px; }

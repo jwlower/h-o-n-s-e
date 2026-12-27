@@ -13,8 +13,6 @@ The game can be played from start to finish. This is what's left. What's already
 
 | What | Where it stands |
 |---|---|
-| Honse graveyard - a place to see all the honses that have died, and which ones were only knocked out | Not built |
-| Revive honses that were killed for a big price | Not built | Revived honses come back at older ages but more carrots can be spent to make them younger on revive ONLY. 
 | Bets on the results screen | Not built. Phones show each player's total for the race |
 | Random pickups on the track (carrots, apples, mystery boxes) | Not built. Honses can only pick up items dropped by other honses |
 | Renaming a honse | Not built |
@@ -28,7 +26,7 @@ The game can be played from start to finish. This is what's left. What's already
 - Where does the music play: the big screen, the phones, or both?
 - Which moments get their own track (waiting for a race, the race, results)?
 - Should there be sound effects? None are planned yet.
-- Should the honses that died under the old rules come back? The save has 37 dead ones as of December 27, and doesn't say which were only knocked out.
+- Should the 37 honses that died under the old rules come back for free? Their owners can already pay to revive them. The save doesn't say which were only knocked out.
 
 ## How to check a change
 
