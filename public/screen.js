@@ -15,6 +15,8 @@ let board = null; // { players, history }
 let showBoard = false;
 let boardTimer = null;
 const BOARD_MS = 15000; // leaderboard stays up this long after the results
+let standingsAt = 0; // when the live standings last changed
+const STANDINGS_MS = 400;
 let showQr = false;
 let qrFor = null; // the address the QR code currently shows
 
@@ -79,6 +81,8 @@ live.addEventListener('frame', (e) => {
   frames.prev = frames.cur;
   frames.cur = { ...JSON.parse(e.data), at: performance.now() };
   addEvents(frames.cur.events || []);
+  // Not every frame, or the names would jump around too fast to read.
+  if (frames.cur.at - standingsAt > STANDINGS_MS) renderStandings();
 });
 const BONKS = ['BONK!', 'BUMP!', 'THWACK!', 'CLONK!', 'OOF!', 'NEIGH!'];
 function addEvents(events) {
@@ -101,9 +105,15 @@ function addEvents(events) {
       if (item.combo) feed.unshift({ text: `${a.name} grabbed ${item.name.toUpperCase()}`, at });
     } else if (e.k === 'saved') {
       pops.push({ i: e.a, text: 'NOPE!', color: '#84e11c', big: true, at });
+    } else if (e.k === 'trump') {
+      const item = window.HONSE_ITEMS[e.key];
+      if (!item || !b) continue;
+      pops.push({ i: e.a, text: `${item.name.toUpperCase()}!`, color: '#22d3ee', big: true, at });
+      feed.unshift({ text: `${a.name} trumped ${b.name}`, at });
     } else if (e.k === 'ko') {
-      pops.push({ i: e.a, text: 'DEAD!', color: '#ff3b3b', big: true, at });
-      feed.unshift({ text: b ? `${b.name} killed ${a.name}` : `${a.name} is dead`, at });
+      pops.push({ i: e.a, text: e.dead ? 'DEAD!' : 'KNOCKED OUT!', color: e.dead ? '#ff3b3b' : '#ffd400', big: true, at });
+      const did = e.dead ? 'killed' : 'knocked out';
+      feed.unshift({ text: b ? `${b.name} ${did} ${a.name}` : `${a.name} is ${e.dead ? 'dead' : 'knocked out'}`, at });
     } else if (e.n >= 8) pops.push({ i: e.a, text: BONKS[Math.floor(Math.random() * BONKS.length)], color: '#ffffff', at });
   }
   pops = pops.slice(-16);
@@ -162,6 +172,12 @@ function renderPanels() {
   $('playerCount').textContent = `${online} online, ${world.entries.length} honses entered`;
   // Try roomier layouts first and fall back until the list fits the box.
   const box = document.querySelector('.box.players');
+  // During a race the live standings take the player list's place.
+  const racing = world.phase !== 'lobby' && !!frames.cur;
+  $('standingsBox').hidden = !racing;
+  document.body.classList.toggle('racing', racing);
+  box.hidden = racing;
+  if (racing) renderStandings();
   const list = $('players');
   for (const mode of ['full', 'two', 'compact']) {
     list.className = mode;
@@ -183,6 +199,45 @@ function renderPanels() {
   renderOverlay();
 }
 
+// Who is where right now. Every honse gets a row that slides to its new spot.
+function renderStandings() {
+  const el = $('standings');
+  if (!world || !world.runners || !frames.cur || !frames.cur.order) return;
+  if ($('standingsBox').hidden) return world.phase === 'racing' ? renderPanels() : undefined;
+  standingsAt = performance.now();
+  const { runners } = world;
+  const key = `${world.raceNo} ${runners.length}`;
+  if (el.dataset.key !== key) {
+    el.dataset.key = key;
+    el.innerHTML = runners
+      .map(
+        (r) => `<div class="standing ${r.ai ? 'ai' : ''}"><span class="place"></span><span class="honse-chip" style="background:${esc(r.color)}"></span><span class="hname">${esc(r.name)}</span>${r.ai ? '' : `<span class="who">${esc(r.owner)}</span>`}</div>`
+      )
+      .join('');
+  }
+  // One column if the rows stay readable, two if there are too many honses.
+  const n = runners.length;
+  const cols = el.clientHeight / n >= 18 ? 1 : 2;
+  const perCol = Math.ceil(n / cols);
+  const rowH = Math.max(15, Math.min(28, el.clientHeight / perCol)); // never too small to read
+  const fit = Math.floor(el.clientHeight / rowH + 0.01); // rows that fit in a column
+  const more = Math.max(0, n - cols * Math.min(perCol, fit));
+  $('standingsMore').textContent = more ? `top ${n - more} of ${n}` : '';
+  const inCol = Math.min(perCol, fit);
+  el.className = cols === 2 ? 'two' : '';
+  el.style.setProperty('--row', `${rowH}px`);
+  frames.cur.order.forEach((i, spot) => {
+    const row = el.children[i];
+    const out = frames.cur.hp[i] <= 0;
+    const home = frames.cur.d[i] >= world.lap * world.laps;
+    row.style.transform = `translate(${Math.floor(spot / inCol) * 100}%, ${(spot % inCol) * rowH}px)`;
+    row.hidden = spot >= inCol * cols;
+    row.classList.toggle('out', out);
+    row.classList.toggle('home', home);
+    row.firstChild.textContent = !out ? spot + 1 : frames.cur.dead[i] ? 'DEAD' : 'KO';
+  });
+}
+
 function qrSvg(text) {
   const qr = qrcode(0, 'M');
   qr.addData(text);
@@ -201,8 +256,8 @@ function renderOverlay() {
       .map(
         (r) => `
         <div class="result ${r.place === 1 ? 'first' : ''}">
-          <span class="place">${r.ko ? 'DEAD' : `#${r.place}`}</span>
-          <span class="honse-chip" style="background:${esc(r.color)}"></span>${esc(r.name)}${r.kos ? `<span class="kos">${r.kos} kill${r.kos === 1 ? '' : 's'}</span>` : ''}
+          <span class="place">${r.dead ? 'DEAD' : r.ko ? 'KO' : `#${r.place}`}</span>
+          <span class="honse-chip" style="background:${esc(r.color)}"></span>${esc(r.name)}${r.kos > r.kills ? `<span class="kos">${r.kos - r.kills} KO</span>` : ''}${r.kills ? `<span class="kos">${r.kills} kill${r.kills === 1 ? '' : 's'}</span>` : ''}
           <span class="who">${r.ai ? 'AI' : esc(r.owner)}</span>
           <span class="won">${r.ai ? '' : payout(r.carrots)}</span>
         </div>`
@@ -631,9 +686,20 @@ function draw(now) {
         for (const [cx, cy] of item.cells) ctx.fillRect(p.x + (cx - iw / 2) * c - pass * 2, p.y + (cy - ih / 2) * c + bob - pass * 2, c + pass * 4, c + pass * 4);
       }
     }
-    // Dead honses lie on their backs, under everyone else.
+    // Dead honses lie on their backs, under everyone else. Knocked out ones
+    // just sit there seeing stars.
     runners.forEach((r, i) => {
       if (at[i].hp > 0) return;
+      if (!(cur && cur.dead && cur.dead[i])) {
+        ctx.globalAlpha = 0.65;
+        drawHonse(r, at[i].x, at[i].y, cell, '', t, false);
+        ctx.globalAlpha = 1;
+        for (let k = 0; k < 3; k++) {
+          const turn = t * 3 + (k * Math.PI * 2) / 3;
+          dot(at[i].x + Math.cos(turn) * (r.w * cell * 0.4 + 5), at[i].y - (r.h * cell) / 2 - 5 + Math.sin(turn) * 3, 2.5, '#ffd400');
+        }
+        return;
+      }
       ctx.save();
       ctx.globalAlpha = 0.45;
       ctx.translate(at[i].x, at[i].y);
@@ -665,9 +731,11 @@ function draw(now) {
       ctx.font = `900 ${p.big ? 30 : p.combo ? 22 : 15}px "Arial Black", Impact, sans-serif`;
       ctx.lineWidth = p.big ? 6 : 4;
       ctx.strokeStyle = '#1b1b1b';
-      ctx.strokeText(p.text, spot.x, Math.max(16, spot.y - 22 - age / 40));
+      const half = ctx.measureText(p.text).width / 2 + 6; // keep long names on the track
+      const px = Math.max(half, Math.min(W - half, spot.x));
+      ctx.strokeText(p.text, px, Math.max(16, spot.y - 22 - age / 40));
       ctx.fillStyle = p.color;
-      ctx.fillText(p.text, spot.x, Math.max(16, spot.y - 22 - age / 40));
+      ctx.fillText(p.text, px, Math.max(16, spot.y - 22 - age / 40));
     }
     const happy = runners.filter((r) => r.boost);
     if (world.phase === 'racing' && happy.length && cur && cur.t < 4) {
@@ -675,7 +743,7 @@ function draw(now) {
     } else if (world.phase === 'racing') {
       const alive = at.filter((p) => p.hp > 0).length;
       const lap = Math.min(world.laps, Math.floor(leader / world.lap) + 1);
-      infieldText(g, `RACE ${world.raceNo}`, `${alive} of ${n} still alive${world.laps > 1 ? `. Lap ${lap} / ${world.laps}` : ''}`);
+      infieldText(g, `RACE ${world.raceNo}`, `${alive} of ${n} still going${world.laps > 1 ? `. Lap ${lap} / ${world.laps}` : ''}`);
       const size = Math.min(18, g.rc * 0.09);
       ctx.font = `700 ${size}px system-ui, sans-serif`;
       feed.forEach((f, i) => {

@@ -243,6 +243,37 @@ button.wide { width: 100%; font-size: 18px; padding: 10px; }
   vertical-align: -1px;
 }
 
+/* ---------- live standings ---------- */
+
+.box.standings { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.box.standings[hidden] { display: none; }
+#standings { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+
+.standing {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: var(--row);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 6px;
+  font: 900 min(15px, calc(var(--row) * 0.72)) / 1.2 system-ui, sans-serif;
+  transition: transform 0.35s ease-out;
+}
+
+#standings.two .standing { width: 50%; }
+.standing[hidden] { display: none; }
+.standing .place { flex: none; width: 2.7em; text-align: right; font-family: var(--chunky); font-size: 0.9em; }
+.standing .honse-chip { flex: none; margin: 0; }
+.standing .hname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.standing .who { margin-left: auto; max-width: 40%; font-weight: 700; font-size: 0.85em; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#standings.two .who { display: none; }
+.standing.ai .hname { font-weight: 500; }
+.standing.home .place { background: var(--lime); }
+.standing.out { opacity: 0.45; }
+
 /* ---------- overlay on the track ---------- */
 
 .overlay {
@@ -333,4 +364,6 @@ button.wide { width: 100%; font-size: 18px; padding: 10px; }
   .qr { width: 64px; height: 64px; }
   .status { font-size: 20px; }
   .join b { font-size: 24px; }
+  /* Room for the standings: these can wait until the race is over. */
+  .racing #startBtn, .racing .auto { display: none; }
 }

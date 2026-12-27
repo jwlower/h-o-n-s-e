@@ -253,6 +253,7 @@ input[type="text"] {
 }
 
 .panel-foot { margin-top: auto; }
+.panel-foot button + button { margin-top: 8px; }
 
 nav.tabs {
   flex: none;
@@ -549,10 +550,14 @@ nav.tabs button:disabled { opacity: 0.35; }
   min-height: 0;
   padding: 0;
   box-shadow: none;
-  background: transparent;
-  border: 1px dashed rgba(0, 0, 0, 0.35);
+  background: rgba(255, 255, 255, 0.6);
+  border: 2px dashed rgba(0, 0, 0, 0.55);
   z-index: 1;
 }
+
+/* An item is picked: slots it can go in light up, the rest go dark. */
+.slot-grid.placing .slot-cell:not(.full) { background: rgba(0, 0, 0, 0.45); }
+.slot-grid.placing .slot-cell.fits { background: #d9ff8f; border: 2px solid #2f7a00; }
 
 .slot-cell:active { transform: none; background: rgba(255, 255, 255, 0.5); }
 
@@ -579,6 +584,12 @@ nav.tabs button:disabled { opacity: 0.35; }
   align-items: center;
   gap: 8px;
 }
+
+/* What the picked item does. Always the same height, so the grid stays put. */
+.picked-info { flex: none; height: 60px; overflow: hidden; }
+.picked-info .chips { margin: 0 0 3px; gap: 3px; }
+.picked-info .chip { font-size: 10px; padding: 0 3px; border-width: 1px; }
+.picked-info .effect { font-size: 12px; line-height: 14px; }
 
 /* Dragging items. touch-action: none keeps the browser from scrolling. */
 .slot-grid, .editor .thumb { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -695,7 +706,6 @@ nav.tabs button:disabled { opacity: 0.35; }
   -webkit-text-stroke: 2px var(--ink);
 }
 
-.buyrow.retire { flex-wrap: wrap; }
 .last-race { flex: none; max-height: 32px; line-height: 16px; overflow: hidden; margin: 0; }
 .honse.old { filter: grayscale(0.75); }
 
@@ -978,6 +988,23 @@ textarea.code {
 }
 
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* The item shop shows all its items at once. */
+.strip.rows { display: grid; grid-template-columns: repeat(4, 1fr); }
+.strip.rows .thumb { max-width: none; height: 54px; }
+
+/* Short phones: put the stable buttons side by side so both fit. */
+@media (max-height: 660px) {
+  .strip.rows .thumb { height: 40px; min-height: 0; }
+  .strip.rows ~ .panel-foot .hint { display: none; }
+  .strip.rows ~ .panel-foot button { min-height: 40px; padding: 4px 8px; }
+  .editor .hint { margin: 0; }
+  .stable-foot { display: flex; gap: 8px; }
+  .stable-foot button { min-height: 36px; padding: 4px 8px; }
+  .stable-foot button + button { margin-top: 0; }
+  .panel > .detail .stats { margin-top: 4px; }
+  .panel > .detail .stat { height: 15px; }
+}
 
 /* Short phones: squeeze the race tab so it still fits one screen. */
 @media (max-height: 620px) {

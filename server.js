@@ -83,22 +83,23 @@ const SHOP_HONSES = 5;
 const HONSE_PRICE_MIN = -1;
 const HONSE_PRICE_MAX = 20;
 
+
 // Body shapes. `weight` is how often each shows up in the shop.
 const SHAPES = [
-  { w: 2, h: 2, label: 'Smol', weight: 3 },
-  { w: 3, h: 2, label: 'Loaf', weight: 4 },
-  { w: 2, h: 3, label: 'Upright Loaf', weight: 3 },
-  { w: 3, h: 3, label: 'Square', weight: 5 },
-  { w: 4, h: 3, label: 'Wide', weight: 4 },
-  { w: 3, h: 4, label: 'Tall', weight: 4 },
-  { w: 4, h: 4, label: 'Chonk', weight: 3 },
-  { w: 1, h: 5, label: 'Noodle', weight: 2 },
-  { w: 5, h: 1, label: 'Long Boi', weight: 2 },
-  { w: 2, h: 5, label: 'Tower', weight: 2 },
-  { w: 5, h: 2, label: 'Bench', weight: 2 },
-  { w: 6, h: 2, label: 'Limo', weight: 1 },
-  { w: 1, h: 3, label: 'Stick', weight: 1 },
-  { w: 5, h: 5, label: 'Absolute Unit', weight: 1 },
+  { w: 3, h: 3, label: 'Smol', weight: 3 },
+  { w: 4, h: 3, label: 'Loaf', weight: 4 },
+  { w: 3, h: 4, label: 'Upright Loaf', weight: 3 },
+  { w: 4, h: 4, label: 'Square', weight: 5 },
+  { w: 5, h: 4, label: 'Wide', weight: 4 },
+  { w: 4, h: 5, label: 'Tall', weight: 4 },
+  { w: 5, h: 5, label: 'Chonk', weight: 3 },
+  { w: 2, h: 6, label: 'Noodle', weight: 2 },
+  { w: 6, h: 2, label: 'Long Boi', weight: 2 },
+  { w: 3, h: 6, label: 'Tower', weight: 2 },
+  { w: 6, h: 3, label: 'Bench', weight: 2 },
+  { w: 7, h: 3, label: 'Limo', weight: 1 },
+  { w: 2, h: 4, label: 'Stick', weight: 1 },
+  { w: 6, h: 6, label: 'Absolute Unit', weight: 1 },
 ];
 
 const HONSE_COLORS = ['#ff4fa3', '#22d3ee', '#84e11c', '#ff8a1f', '#9b5cff', '#ff3b3b', '#3b6bff', '#ffffff', '#00c48c', '#ffd400'];
@@ -203,7 +204,7 @@ function rollCrazyHonse() {
     color2: colors[1],
     crazy: true,
     base,
-    price: randInt(-5, 0),
+    price: randInt(-5, -1), 
   };
 }
 
@@ -215,7 +216,7 @@ const CRAPPY_SHAPES = [
   { w: 3, h: 1, label: 'Plank' },
   { w: 1, h: 3, label: 'Twig' },
 ];
-const CRAPPY_FIRST = ['Soggy', 'Used', 'Expired', 'Damp', 'Lopsided', 'Mostly', 'Discount', 'Crusty', 'Second-Hand', 'Unwanted'];
+const CRAPPY_FIRST = ['Soggy', 'Used', 'Expired', 'Damp', 'Lopsided', 'Mostly', 'Discount', 'Crusty', 'Second-Hand', 'Unwanted', 'Bulk-Bin', 'Cheap', 'Sour', 'Rusty', 'Shoddy', 'Limp', 'Defective'];
 const CRAPPY_COLORS = ['#8a7a5c', '#9c9c8a', '#7d8471', '#a08b7a'];
 
 function rollCrappyHonse(free) {
@@ -231,7 +232,7 @@ function rollCrappyHonse(free) {
     color: pick(CRAPPY_COLORS),
     base,
     age: randInt(4, 7),
-    price: free ? 0 : randInt(0, 2),
+    price: free ? 0 : randInt(1, 5),
   };
 }
 
@@ -252,23 +253,46 @@ function fillHonseShop(p) {
 
 // ---------- items ----------
 
-const SHOP_ITEMS = 4;
+const SHOP_ITEMS = 8;
+const COMBO_CHANCE = 0.2; // how often a shop slot goes to an item that helps with a combo
 
-function rollItemKey() {
-  const keys = Object.keys(ITEMS);
+function rollItemKey(keys = Object.keys(ITEMS)) {
   const total = keys.reduce((s, k) => s + ITEMS[k].weight, 0);
   let r = Math.random() * total;
   for (const k of keys) if ((r -= ITEMS[k].weight) < 0) return k;
   return keys[0];
 }
 
-// Each player has their own 4-item shop. Entries get an id so two of the
+// Shop items that would finish a combo with what's in `have`, or if there are
+// none, ones that get a combo closer. Players are never told about this.
+function comboHelpers(have) {
+  const finish = new Set();
+  const closer = new Set();
+  for (const { needs } of COMBOS) {
+    const left = [...have];
+    const missing = needs.filter((key) => {
+      const i = left.indexOf(key);
+      if (i >= 0) left.splice(i, 1);
+      return i < 0;
+    });
+    if (!missing.length || missing.length === needs.length) continue;
+    const into = missing.length === 1 ? finish : closer;
+    for (const key of missing) if (ITEMS[key].weight > 0) into.add(key);
+  }
+  return [...(finish.size ? finish : closer)];
+}
+
+// Each player has their own 8-item shop. Entries get an id so two of the
 // same item can sit in the shop at once.
 // Players in debt also get items that pay them 0 to 5 carrots to take.
 function rollItemShop(p) {
   p.itemShop = [];
+  const have = [...(p.inventory || [])];
+  for (const id of p.honses || []) if (db.honses[id]) have.push(...db.honses[id].items.map((it) => it.key));
   for (let i = 0; i < SHOP_ITEMS; i++) {
-    const entry = { id: newId(), key: rollItemKey() };
+    // Items already in this shop count too, so a new player can find a pair.
+    const helpers = Math.random() < COMBO_CHANCE ? comboHelpers([...have, ...p.itemShop.map((e) => e.key)]) : [];
+    const entry = { id: newId(), key: helpers.length ? rollItemKey(helpers) : rollItemKey() };
     if (p.carrots < 0 && i < DEBT_DEALS) entry.price = randInt(-5, 0);
     p.itemShop.push(entry);
   }
@@ -490,7 +514,8 @@ const GRAB_DELAY_S = 0.6; // dropped items can be picked up after this
 const LATE_S = 12; // stragglers get this long after the first finisher
 const MAX_RACE_S = 60;
 const LUCK = 0.15; // how much a good or bad day changes speed, so favourites can lose
-const KO_BOUNTY = 2; // carrots for killing a honse, more for strong ones
+const KO_BOUNTY = 2; // carrots for knocking a honse out, more for strong ones
+const KILL_BOUNTY = 5; // carrots for killing one
 
 const topSpeed = (fast) => 4.5 + (2.2 * fast) / (fast + 14); // never past 6.7
 const bumpDamage = (hit) => 3 + (24 * hit) / (hit + 16); // never past 27
@@ -499,7 +524,16 @@ const maxHp = (r) => Math.round(HP_BASE + r.w * r.h + (90 * r.stats.shoe) / (r.s
 const SPONSOR_BRANDS = [
   'NotCoke Soda', 'Hydrox Knockoff Cookies', 'Glue Co.', 'Big Carrot', 'Stable Genius LLC',
   'Lofi Playlist Radio', 'Melted Tuna Inc.', 'The Snail', 'Zorthoth Amulets', 'Wax Wings Air',
-  'Pig and Grease', 'Certificate of Completion Co.', 'Bowl of Worms', 'Special Soap',
+    'Pig and Grease', 'Certificate of Completion Co.', 'Bowl of Worms', 'Special Soap', 'The Honse Times',
+    'Bouncy Castle Rentals', 'The Honse Whisperer', 'Honse Yoga', 'Honseflix', 'Honsebook', 'Honsebook Marketplace',
+    'Honsebook Dating', 'Honsebook Gaming', 'Honsebook Live', 'Honsebook Watch', 'Honsebook News', 'Honsebook Sports',
+    'Honsebook Marketplace', 'Honsebook Dating', 'Honsebook Gaming', 'Honsebook Live', 'Honsebook Watch', 'Honsebook News',
+    'Honsebook Sports', 'Haystack Airlines', 'Carrot Airlines', 'Honse Airlines', 'Honse Airlines Express', 'Honse Airlines Plus',
+    'Honse Airlines Premium', 'Honse Airlines Elite', 'Honse Airlines Ultra', 'Honse Airlines Supreme', 'Honse Airlines Ultimate', 'Honse Airlines Infinity',
+    'Unlimited Winneys', 'Unlimited Winneys Plus', 'Unlimited Winneys Premium', 'Unlimited Winneys Elite', 'Unlimited Winneys Ultra', 'Unlimited Winneys Supreme',
+    'Brush Masters', 'Brush Masters Plus', 'Brush Masters Premium', 'Brush Masters Elite', 'Brush Masters Ultra', 'Wild Oats', 'eXtreme Oats', 'Oatopia', 'Oatopia Plus', 'Oatopia Premium', 'Oatopia Elite', 'Oatopia Ultra', 'Oatopia Supreme',
+    'Ten Thousand Carrots', 'People for the Ethical Treatment of Honses', 'The Honse Liberation Front', 'Honse Liberation Army', 'Honse Liberation Party', 'Honse Liberation Movement', 'Honse Liberation Society', 'Honse Liberation Foundation', 'Honse Liberation Institute', 'Honse Liberation Council', 'Honse Liberation Committee',
+    'Vegan Alternatives', 'Unfiltered Words', 'Your Mothers Honse',
 ];
 // Runner with the most (or least) of something, or null. Ties go to the
 // better finisher.
@@ -521,12 +555,17 @@ const ALWAYS_SHARE = 0.75; // "always" means at least 75% of the race in that sp
 
 // place(order, race) picks the runner who meets the goal, or null for nobody.
 // Goals with `sure` always pay if anyone finishes in that spot. Goals without
-// place aren't rolled.
+// place aren't rolled. `pays` is the payout range, if not the usual -1 to 20:
+// sponsors who want blood pay more than sponsors who want a knockout.
+const KO_PAYS = [1, 9];
+const KILL_PAYS = [12, 20];
 const finisher = (order, i) => (order[i] && order[i].place ? order[i] : null);
 const SPONSOR_GOALS = [
   { goal: 'First to finish', sure: true, place: (order) => finisher(order, 0) },
   { goal: 'Second to finish', sure: true, place: (order) => finisher(order, 1) },
-  { goal: 'Exactly third place', sure: true, place: (order) => finisher(order, 2) },
+    { goal: 'Exactly third place', sure: true, place: (order) => finisher(order, 2) },
+    { goal: 'Exactly fourth place', sure: true, place: (order) => finisher(order, 3) },
+{ goal: 'Third to last', place: (order) => order[order.length - 3] },
   { goal: 'Second to last', place: (order) => order[order.length - 2] },
   { goal: 'Dead last', place: (order) => order[order.length - 1] },
   // Led for a while, but didn't win.
@@ -542,20 +581,26 @@ const SPONSOR_GOALS = [
   { goal: 'Always first', place: (order, race) => most(order, (r) => r.time.first, { min: race.t * ALWAYS_SHARE }) },
   { goal: 'Mostly first', place: (order) => most(order, (r) => r.time.first) },
   { goal: 'Mostly last', place: (order) => most(order, (r) => r.time.last) },
-  { goal: 'Killingest honse', place: (order) => most(order, (r) => r.koCount) },
-  { goal: 'First honse to die', place: (order) => most(order, (r) => r.diedAt || 0, { least: true }) },
-  // The last survivor on the track, if anyone got knocked out.
-  { goal: 'Last honse standing', place: (order) => (order.some((r) => r.diedAt) ? order.filter((r) => !r.diedAt).pop() || null : null) },
+  { goal: 'Most knockouts, nobody hurt', pays: KO_PAYS, place: (order) => most(order, (r) => (r.killCount ? 0 : r.koCount)) },
+  { goal: 'First to knock a honse out', pays: KO_PAYS, place: (order) => most(order, (r) => r.firstKoAt || 0, { least: true }) },
+  { goal: 'First honse knocked out', pays: KO_PAYS, place: (order) => most(order, (r) => (r.diedAt ? 0 : r.outAt || 0), { least: true }) },
+  { goal: 'Killingest honse', pays: KILL_PAYS, place: (order) => most(order, (r) => r.killCount) },
+  { goal: 'First to kill a honse', pays: KILL_PAYS, place: (order) => most(order, (r) => r.firstKillAt || 0, { least: true }) },
+  { goal: 'First honse to die', pays: KILL_PAYS, place: (order) => most(order, (r) => r.diedAt || 0, { least: true }) },
+  { goal: 'Died to its own weapon', pays: KILL_PAYS, place: (order) => most(order, (r) => (r.ownGoal ? r.diedAt : 0), { least: true }) },
+  { goal: 'Best trump card', place: (order) => most(order, (r) => r.trumps) },
+  // The last honse still going, if anyone went out.
+  { goal: 'Last honse standing', place: (order) => (order.some((r) => r.outAt) ? order.filter((r) => !r.outAt).pop() || null : null) },
   { goal: 'First honse to become depressed', place: (order) => most(order, (r) => r.depressedAt || 0, { least: true }) },
   { goal: 'Most bumped honse', place: (order) => most(order, (r) => r.bumped) },
 ];
 
 // ----- petting and combos -----
 
-const PET_GAIN = 3; // happiness per pet, out of 100
+const PET_GAIN = 10; // happiness per pet, out of 100
 const PET_GAP_MS = 70; // ignore pets faster than this (auto-clickers)
 const HAPPY_AT = 50; // happiness needed for a race boost
-const SAD_PER_RACE = 10; // happiness lost each race without a boost
+const SAD_PER_RACE = 20; // happiness lost each race without a boost
 const lastPet = new Map(); // playerId -> time of last pet
 
 // Combine items that make a recipe, if they all sit in this honse. The
@@ -602,7 +647,7 @@ function rollSponsors() {
   const ready = SPONSOR_GOALS.filter((g) => g.place);
   const goals = [...ready].sort(() => Math.random() - 0.5).slice(0, 3);
   const brands = [...SPONSOR_BRANDS].sort(() => Math.random() - 0.5);
-  return goals.map((g, i) => ({ brand: brands[i], goal: g.goal, payout: g.sure ? randInt(1, 20) : randInt(-1, 20) }));
+  return goals.map((g, i) => ({ brand: brands[i], goal: g.goal, payout: randInt(...(g.pays || (g.sure ? [1, 20] : [-1, 20]))) }));
 }
 
 // ----- payouts and bets -----
@@ -707,7 +752,7 @@ function onlinePlayerIds() {
 function runnerInfo(r) {
   return {
     id: r.id, name: r.name, w: r.w, h: r.h, color: r.color, color2: r.color2, crazy: r.crazy,
-    owner: r.owner, ai: r.ai, boost: r.boost || null, stakes: r.stakes, maxHp: r.maxHp, ko: !!r.diedAt,
+    owner: r.owner, ai: r.ai, boost: r.boost || null, stakes: r.stakes, maxHp: r.maxHp, ko: !!r.outAt, dead: !!r.diedAt,
   };
 }
 
@@ -890,8 +935,10 @@ function startRace() {
     r.halfLen = (r.w * cell) / 36; // track units
     r.halfWid = (r.h * cell) / 2 / Math.max(70, Math.min(150, n * 6)); // share of the track's width
     r.nextBump = GRACE_S;
-    r.diedAt = null;
-    r.koCount = 0;
+    r.outAt = null; // knocked out or dead
+    r.diedAt = null; // dead
+    r.koCount = 0; // honses it put out, dead ones included
+    r.killCount = 0;
     r.bounty = 0;
     r.grabbed = []; // items picked up off the track
     r.strength = RULES.strength(r.stats);
@@ -904,6 +951,13 @@ function startRace() {
     r.lateStart = 0; // place when the leader hit the last stretch
   }
   game.race = { runners, t: 0, finished: 0, firstHome: null, frame: 0, late: false, events: [], drops: [], crowd: Math.min(1, (8 / n) ** 0.4) };
+  // For effects.js: drop some of a honse's items, or give one to another honse.
+  game.race.scatter = (r, keys) => scatter(game.race, r, keys);
+  game.race.handOver = (from, to, key) => {
+    if (!FX.loseItem(from, key, ITEMS)) return;
+    to.grabbed.push(key);
+    FX.addItem(to, key, ITEMS);
+  };
   game.phase = 'racing';
   game.nextAt = null;
   if (game.auto.on) game.auto.left = Math.max(0, game.auto.left - 1);
@@ -914,9 +968,9 @@ function startRace() {
 // Finishers first, then honses still running, then the knocked out (the
 // longer they lasted the better).
 function rankRunners(runners) {
-  const group = (r) => (r.place ? 0 : r.diedAt ? 2 : 1);
+  const group = (r) => (r.place ? 0 : r.outAt ? 2 : 1);
   return [...runners].sort(
-    (a, b) => group(a) - group(b) || (a.place ? a.place - b.place : a.diedAt ? b.diedAt - a.diedAt : b.d - a.d)
+    (a, b) => group(a) - group(b) || (a.place ? a.place - b.place : a.outAt ? b.outAt - a.outAt : b.d - a.d)
   );
 }
 
@@ -925,7 +979,7 @@ function stepRace(dt) {
   race.t += dt;
   FX.step(race, dt, hurt);
   for (const r of race.runners) {
-    if (r.place || r.diedAt) continue;
+    if (r.place || r.outAt) continue;
     // Chaos: every honse's mood swings all the time, and so does its lane.
     if (Math.random() < dt * 0.8) r.jit = rand(0.6, 1.4);
     if (Math.random() < dt * 0.6) r.ty = Math.random();
@@ -947,7 +1001,7 @@ function stepRace(dt) {
   // Who is where right now, for the sponsor goals. Knocked out honses don't
   // hold a spot anymore.
   const all = rankRunners(race.runners);
-  const now = all.filter((r) => !r.diedAt);
+  const now = all.filter((r) => !r.outAt);
   const n = now.length;
   if (n) {
     now[0].time.first += dt;
@@ -970,7 +1024,7 @@ function stepBumps(race) {
   const list = race.runners;
   // Bigger fields bump far more often, so each bump hurts less.
   const crowd = race.crowd;
-  const free = (r) => !r.place && !r.diedAt && race.t >= r.nextBump && !FX.has(r, 'greased');
+  const free = (r) => !r.place && !r.outAt && race.t >= r.nextBump && !FX.has(r, 'greased');
   const size = (r) => (FX.has(r, 'tiny') ? 0.5 : 1);
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
@@ -1002,9 +1056,9 @@ function stepBumps(race) {
 function stepCrowd(race, dt) {
   if (race.t < GRACE_S) return;
   for (const r of race.runners) {
-    if (r.place || r.diedAt || Math.random() > dt * CROWD_RATE * r.strength ** 1.5) continue;
+    if (r.place || r.outAt || Math.random() > dt * CROWD_RATE * r.strength ** 1.5) continue;
     race.events.push({ k: 'crowd', a: race.runners.indexOf(r) });
-    hurt(race, r, Math.ceil(r.maxHp * rand(0.12, 0.28)), null, false, true);
+    hurt(race, r, Math.ceil(r.maxHp * rand(0.12, 0.28)), null, { exact: true });
   }
 }
 
@@ -1013,7 +1067,7 @@ function stepDrops(race) {
   for (const drop of [...race.drops]) {
     if (race.t < drop.at) continue;
     const taker = race.runners.find((r) => {
-      if (r.place || r.diedAt) return false;
+      if (r.place || r.outAt) return false;
       const gap = Math.abs(r.d - drop.d) % LAP;
       return Math.min(gap, LAP - gap) < r.halfLen + 0.8 && Math.abs(r.y - drop.y) < r.halfWid + 0.08;
     });
@@ -1025,21 +1079,49 @@ function stepDrops(race) {
   }
 }
 
-// Death is for good. Everything the honse had lands on the track ahead of it.
-function dropItems(race, r) {
-  for (const key of [...r.items.map((it) => it.key), ...r.grabbed]) {
-    if (!ITEMS[key]) continue;
+// Items land on the track ahead of the honse that lost them.
+function scatter(race, r, keys) {
+  for (const key of keys) {
+    if (!FX.loseItem(r, key, ITEMS)) continue;
     const d = clamp(r.d + rand(-2, 6), 0, TRACK_LEN - 1);
     race.drops.push({ key, d, y: clamp(r.y + rand(-0.4, 0.4), 0.05, 0.95), at: race.t + GRAB_DELAY_S });
   }
-  r.grabbed = [];
+}
+
+// How likely a knocked out honse is to hold on to each item: tough honses
+// (Shoe) and ones that are good with items (Horse) keep more.
+const KEEP_MIN = 0.35;
+const KEEP_MAX = 0.9;
+const keepChance = (stats) => {
+  const grip = stats.shoe + stats.horse;
+  return KEEP_MIN + ((KEEP_MAX - KEEP_MIN) * grip) / (grip + 12);
+};
+
+// The dead drop everything. The knocked out only drop some: a backpack saves
+// the best items first, the rest are up to the honse's stats. With 2 items or
+// more, it always keeps at least one.
+function dropItems(race, r) {
+  if (r.diedAt) return scatter(race, r, [...r.kit]);
+  let saved = r.keep;
+  const chance = keepChance(r.stats);
+  const best = [...r.kit].sort((a, b) => ITEMS[b].price - ITEMS[a].price);
+  const drop = best.filter((key) => {
+    if (r.keep && (ITEMS[key].keep || saved-- > 0)) return false;
+    return Math.random() > chance;
+  });
+  if (drop.length > 1 && drop.length === best.length) drop.splice(Math.floor(Math.random() * drop.length), 1);
+  scatter(race, r, drop);
 }
 
 // Strong honses take more damage: big power, big target.
-// `burn` damage doesn't slow a honse or count as a bump.
-function hurt(race, r, damage, by, burn, exact) {
-  if (r.place || r.diedAt) return;
+//   burn:   doesn't slow a honse or count as a bump
+//   exact:  don't scale the damage
+//   lethal: kills instead of knocking out
+//   own:    r's own weapon, sent back at it
+function hurt(race, r, damage, by, { burn, exact, lethal, own } = {}) {
+  if (r.place || r.outAt) return;
   if (!exact) damage = Math.round(damage * (1 + RISK * r.strength * (burn ? 0 : r.maxHp / 45)));
+  if (!burn) damage = Math.max(1, Math.round(damage * r.armor));
   r.hp = Math.max(0, r.hp - damage);
   if (!burn) {
     if (!exact) r.bumped++;
@@ -1053,16 +1135,23 @@ function hurt(race, r, damage, by, burn, exact) {
     race.events.push({ k: 'saved', a: at });
     return;
   }
-  r.diedAt = race.t;
+  r.outAt = race.t;
+  if (lethal && !r.soft) r.diedAt = race.t;
+  r.ownGoal = !!(own && r.diedAt);
   r.v = 0;
   r.st = {};
   dropItems(race, r);
   const credit = by && by !== r;
   if (credit) {
     by.koCount++;
-    by.bounty += KO_BOUNTY * r.stakes;
+    by.firstKoAt = by.firstKoAt || race.t;
+    if (r.diedAt) {
+      by.killCount++;
+      by.firstKillAt = by.firstKillAt || race.t;
+    }
+    by.bounty += (r.diedAt ? KILL_BOUNTY : KO_BOUNTY) * r.stakes;
   }
-  race.events.push({ k: 'ko', a: at, b: credit ? race.runners.indexOf(by) : null });
+  race.events.push({ k: 'ko', dead: !!r.diedAt, a: at, b: credit ? race.runners.indexOf(by) : null });
 }
 
 // What the big screen draws. Hands over the bumps and knockouts since the
@@ -1076,6 +1165,8 @@ function raceFrame() {
     d: race.runners.map((r) => Math.round(r.d * 10) / 10),
     y: race.runners.map((r) => Math.round(r.y * 100) / 100),
     hp: race.runners.map((r) => r.hp),
+    dead: race.runners.map((r) => (r.diedAt ? 1 : 0)),
+    order: rankRunners(race.runners).map((r) => race.runners.indexOf(r)), // first to last
     drops: race.drops.map((x) => [x.key, Math.round(x.d * 10) / 10, Math.round(x.y * 100) / 100]),
     st: race.runners.map((r) => (r.place ? [] : Object.keys(r.st))),
     events,
@@ -1086,7 +1177,7 @@ function finishRace() {
   const race = game.race;
   const order = rankRunners(race.runners);
   settle(order);
-  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r), ownerId: r.ownerId, carrots: r.carrots || 0, kos: r.koCount, learned: r.learned || null, retired: !!r.retired, grabbed: r.diedAt ? [] : r.grabbed, lost: r.diedAt ? r.items.length : 0 }));
+  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r), ownerId: r.ownerId, carrots: r.carrots || 0, kos: r.koCount, kills: r.killCount, learned: r.learned || null, retired: !!r.retired, grabbed: r.diedAt ? [] : r.grabbed, lost: r.lost.length }));
   game.phase = 'results';
   game.resultsUntil = Date.now() + RESULTS_MS;
   console.log(`Race ${game.raceNo} won by ${order[0].name} (${order[0].owner})`);
@@ -1131,7 +1222,7 @@ function settle(order) {
 
   order.forEach((r, i) => {
     let prize = i < PLACE_PRIZES.length ? PLACE_PRIZES[i] : 1;
-    if (r.diedAt && i > 0) prize = 0; // dead honses win nothing
+    if (r.outAt && i > 0) prize = 0; // honses that didn't make it win nothing
     if (i === order.length - 1) prize = LAST_PLACE;
     r.carrots = r.ai ? 0 : withWinning(Math.round(prize * r.stakes), r.stats);
     pay(r.ownerId, 'places', r.carrots);
@@ -1175,6 +1266,11 @@ function settle(order) {
       p.inventory.push(...r.grabbed);
       r.learned = learn(h, r, order.indexOf(r), order.length);
       h.age = Math.max(0, h.age + RULES.yearsPerRace(h, ITEMS));
+      // Whatever it dropped or had taken is gone.
+      for (const key of r.lost) {
+        const i = h.items.findIndex((it) => it.key === key);
+        if (i >= 0) h.items.splice(i, 1);
+      }
       h.items = h.items.filter((it) => !(ITEMS[it.key] && ITEMS[it.key].once));
       r.retired = RULES.tooOld(h);
       if (isWiped(p)) {
@@ -1372,7 +1468,7 @@ const actions = {
     return { me: publicMe(p), bought: item.name };
   },
 
-  // { token } -> pay the Fibonacci cost for 4 fresh items.
+  // { token } -> pay the Fibonacci cost for 8 fresh items.
   reshuffleItems(body) {
     const p = byToken(body.token);
     if (!p) return { error: 'Log in again', gone: true };
