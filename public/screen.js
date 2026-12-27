@@ -169,7 +169,9 @@ function renderPanels() {
   const byPlayer = {};
   for (const e of world.entries) (byPlayer[e.playerId] = byPlayer[e.playerId] || []).push(e);
   const online = world.players.filter((p) => p.online).length;
-  $('playerCount').textContent = `${online} online, ${world.entries.length} honses entered`;
+  const ready = world.players.filter((p) => p.online && p.ready).length;
+  $('playerCount').textContent = `${ready} of ${online} ready, ${world.entries.length} honses entered`;
+  $('readyStart').checked = world.readyStart;
   // Try roomier layouts first and fall back until the list fits the box.
   const box = document.querySelector('.box.players');
   // During a race the live standings take the player list's place.
@@ -190,7 +192,7 @@ function renderPanels() {
           entered = mine.length
             ? mine.map((e) => `<span class="honse-chip" style="background:${esc(e.color)}"></span>${esc(e.name)}`).join(', ')
             : '<span class="muted">not entered</span>';
-        return `<div class="player ${p.online ? 'online' : 'offline'}"><span class="dot"></span><span class="pname">${esc(p.name)}</span><span class="entered">${entered}</span></div>`;
+        return `<div class="player ${p.online ? 'online' : 'offline'} ${p.ready ? 'ready' : ''}"><span class="dot"></span><span class="pname">${esc(p.name)}</span><span class="entered">${entered}</span></div>`;
       })
       .join('') || '<p class="muted">Nobody yet. Join on your phone!</p>';
     if (box.scrollHeight <= box.clientHeight + 1) break;
@@ -301,6 +303,7 @@ $('qr').onclick = () => {
 };
 $('startBtn').onclick = () => host('hostStart');
 $('autoBtn').onclick = () => host('hostAuto', { races: $('autoRaces').value, minutes: $('autoMinutes').value });
+$('readyStart').onchange = () => host('hostReady', { on: $('readyStart').checked });
 $('stopBtn').onclick = () => host('hostStop');
 $('showSponsorsBtn').onclick = () => {
   showSponsors = !showSponsors;

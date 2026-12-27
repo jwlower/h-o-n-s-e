@@ -180,6 +180,11 @@ button.wide { width: 100%; font-size: 18px; padding: 10px; }
   min-height: 18px;
 }
 
+/* ---------- ready check ---------- */
+
+.ready-start { display: flex; align-items: center; gap: 6px; margin-top: 4px; font: 700 13px system-ui, sans-serif; cursor: pointer; }
+.ready-start input { width: 16px; height: 16px; margin: 0; accent-color: var(--pink); }
+
 /* ---------- sponsors ---------- */
 
 .sponsor {
@@ -229,7 +234,11 @@ button.wide { width: 100%; font-size: 18px; padding: 10px; }
   background: #bbb;
 }
 
-.player.online .dot { background: var(--lime); }
+.player.online .dot { background: #fff; }
+/* Ready: a big green check. */
+.player.ready .dot { width: 16px; height: 16px; background: var(--lime); display: flex; align-items: center; justify-content: center; }
+.player.ready .dot::after { content: '\2713'; font: 900 13px/1 system-ui, sans-serif; }
+.player.ready .pname { background: var(--lime); padding: 0 4px; }
 .player.offline { opacity: 0.5; }
 .player .pname { font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player .entered { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
@@ -354,6 +363,7 @@ button.wide { width: 100%; font-size: 18px; padding: 10px; }
   main, aside { gap: 8px; }
   .box { padding: 6px 10px; }
   button.wide { font-size: 15px; padding: 6px; }
+  .controls h2 { display: none; }
   .auto { margin: 6px 0; }
   .auto input { font-size: 15px; padding: 2px 6px; }
   .auto-status { margin-top: 4px; }

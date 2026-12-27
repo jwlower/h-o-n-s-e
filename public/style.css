@@ -714,6 +714,26 @@ nav.tabs button:disabled { opacity: 0.35; }
 .farm > div > span { font: 700 11px system-ui, sans-serif; text-align: center; }
 .deal-grid button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 
+/* ---------- race report ---------- */
+
+.last-row { flex: none; display: flex; align-items: center; gap: 8px; }
+.last-row .last-race { flex: 1; text-align: left; }
+.last-row button { flex: none; }
+
+.report-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 900 15px var(--chunky); text-align: center; }
+.report-nav .arrow { flex: none; width: 40px; min-height: 34px; padding: 0; }
+
+.report-grid { display: grid; grid-template-columns: 1.5fr repeat(4, 1fr); row-gap: 3px; align-items: center; text-align: center; font: 700 14px system-ui, sans-serif; }
+.report-grid i { font: 700 10px system-ui, sans-serif; text-transform: uppercase; opacity: 0.65; }
+.report-grid > :nth-child(5n + 1) { text-align: left; text-transform: uppercase; font-size: 12px; }
+.report-grid b { font: 900 14px var(--chunky); }
+.report-grid .up { color: #2f7a00; }
+.report-grid .down { color: var(--red); }
+.report-items { flex: none; margin: 0; font-size: 13px; line-height: 17px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.report-items b { font: 900 12px var(--chunky); text-transform: uppercase; }
+.report-items.up b { color: #2f7a00; }
+.report-items.down b { color: var(--red); }
+
 /* ---------- crazy honses and bets ---------- */
 
 .honse.crazy .body {
@@ -903,6 +923,10 @@ textarea.code {
 
 /* ---------- race tab ---------- */
 
+.race-top { display: flex; gap: 8px; }
+.race-top .race-status { flex: 1; display: flex; align-items: center; justify-content: center; gap: 0.3em; }
+.race-top button { flex: none; width: 104px; padding: 4px; }
+
 .race-status {
   font: 900 17px var(--chunky);
   text-align: center;
@@ -999,6 +1023,7 @@ textarea.code {
   .strip.rows ~ .panel-foot .hint { display: none; }
   .strip.rows ~ .panel-foot button { min-height: 40px; padding: 4px 8px; }
   .editor .hint { margin: 0; }
+  .report-items { -webkit-line-clamp: 2; }
   .stable-foot { display: flex; gap: 8px; }
   .stable-foot button { min-height: 36px; padding: 4px 8px; }
   .stable-foot button + button { margin-top: 0; }

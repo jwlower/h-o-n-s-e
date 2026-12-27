@@ -15,6 +15,8 @@ const state = {
   page: {}, // page number per strip
   editing: null, // id of the honse open in the item editor
   petting: null, // id of the honse open in the pet zone
+  report: null, // id of the honse whose race reports are open
+  reportAt: 0, // which report: 0 is the latest race
   raceMode: 'enter', // 'enter' or 'bet'
   board: null, // { players, history } from the server
   boardMode: 'players', // 'players' or 'history'
@@ -116,6 +118,7 @@ function enter(token, me) {
   state.token = token;
   state.me = me;
   state.tab = 'stable';
+  state.report = null;
   localStorage.setItem(LS_CURRENT, token);
   connectLive();
   render();
@@ -386,6 +389,7 @@ function honseDetail(h) {
           <div class="name">${esc(h.name)}</div>
           <div class="muted">${esc(h.shape)} ${h.w}x${h.h}, ${h.w * h.h} slots</div>
           <div class="muted">${ageText(h)}</div>
+          ${(h.log || []).length ? `<button class="small" data-act="report" data-id="${esc(h.id)}">Past races</button>` : ''}
         </div>
       </div>
       ${statBars(RULES.honseStats(h, ITEMS))}
@@ -891,7 +895,8 @@ function homeView() {
   const me = state.me;
   const views = { stable: stableView, honses: honseStoreView, items: itemStoreView, race: raceView, deals: dealsView, board: boardView };
   let body;
-  if (state.tab === 'stable' && state.editing) body = editorView();
+  if (state.report && reportsFor(state.report).length) body = reportView();
+  else if (state.tab === 'stable' && state.editing) body = editorView();
   else if (state.tab === 'stable' && state.petting) body = petView();
   else body = (views[state.tab] || stableView)();
   return `
@@ -1317,7 +1322,20 @@ function raceStatus() {
   if (w.phase === 'results') return `Race ${w.raceNo}: results on the big screen`;
   const left = nextInMs();
   if (left != null) return `Race ${w.raceNo} in <span data-countdown>${clock(left)}</span>`;
-  return `Race ${w.raceNo}: waiting for the host`;
+  const online = w.players.filter((p) => p.online);
+  return `Race ${w.raceNo}: ${online.filter((p) => p.ready).length} of ${online.length} ready`;
+}
+
+const imReady = () => !!state.world && state.world.players.some((p) => p.id === state.me.id && p.ready);
+
+async function toggleReady() {
+  if (state.busy) return;
+  state.busy = true;
+  render();
+  const r = await api('ready', { ready: !imReady() });
+  state.busy = false;
+  if (!r.ok) toast(r.error);
+  render();
 }
 
 function raceView() {
@@ -1346,14 +1364,15 @@ function raceView() {
     const parts = [];
     if (placed.length) parts.push(placed.map((r) => `${esc(r.name)} ${r.dead ? 'died' : r.ko ? 'got knocked out' : `#${r.place}`}`).join(', '));
     if (pay) parts.push(`${pay.total >= 0 ? '+' : ''}${pay.total} carrots`);
-    for (const r of placed) {
-      if (r.retired) parts.push(`${esc(r.name)} is too old to race now`);
-      const got = Object.entries(r.learned || {}).map(([k, v]) => `+${v} ${STATS.find(([s]) => s === k)[1]}`);
-      if (got.length) parts.push(`${esc(r.name)} learned ${got.join(', ')}`);
+    for (const r of placed) if (r.retired) parts.push(`${esc(r.name)} is too old to race now`);
+    const first = placed.find((r) => r.report);
+    if (parts.length) {
+      last = `
+        <div class="last-row">
+          <p class="hint last-race">Last race: ${parts.join('. ')}</p>
+          ${first ? `<button class="small" data-act="report" data-id="${esc(first.id)}">Report</button>` : ''}
+        </div>`;
     }
-    const found = placed.flatMap((r) => r.grabbed).filter((k) => ITEMS[k]);
-    if (found.length) parts.push(`Found ${found.map((k) => esc(ITEMS[k].name)).join(', ')}`);
-    if (parts.length) last = `<p class="hint last-race">Last race: ${parts.join('. ')}</p>`;
   }
 
   const bets = me.bets || [];
@@ -1390,11 +1409,71 @@ function raceView() {
 
   return `
     <section class="panel">
-      <div class="race-status">${raceStatus()}</div>
+      <div class="race-top">
+        <div class="race-status">${raceStatus()}</div>
+        ${open ? `<button class="${imReady() ? 'pink' : 'lime'}" data-act="ready" ${state.busy ? 'disabled' : ''}>${imReady() ? 'Ready!' : 'Ready?'}</button>` : ''}
+      </div>
       ${toggle}
       ${state.raceMode === 'enter' ? `<div class="sponsors"><div class="mini-title">Sponsors</div>${sponsors}</div>` : ''}
       ${body}
       ${last}
+    </section>`;
+}
+
+// ----- Race report: what each race did to a honse -----
+
+// Newest first. A honse that died is gone from the stable, but its last race
+// is still in the results.
+function reportsFor(id) {
+  const h = state.me.honses.find((x) => x.id === id);
+  if (h) return h.log || [];
+  const r = ((state.world && state.world.results) || []).find((x) => x.id === id && x.ownerId === state.me.id);
+  return r && r.report ? [r.report] : [];
+}
+
+function reportView() {
+  const id = state.report;
+  const list = reportsFor(id);
+  const at = Math.min(state.reportAt, list.length - 1);
+  const x = list[at];
+  const raced = ((state.world && state.world.results) || []).filter((r) => r.ownerId === state.me.id && r.report);
+  const h = state.me.honses.find((y) => y.id === id) || raced.find((r) => r.id === id);
+  const how = x.dead ? 'died' : x.ko ? 'knocked out' : `#${x.place} of ${x.count}`;
+
+  // From the race tab: switch between the honses you sent.
+  const pick =
+    state.tab === 'race' && raced.length > 1
+      ? `<div class="seg">${raced.map((r) => `<button class="${r.id === id ? 'on' : ''}" data-act="report" data-id="${esc(r.id)}">${esc(r.name)}</button>`).join('')}</div>`
+      : '';
+
+  const num = (n) => (n ? `<b class="${n > 0 ? 'up' : 'down'}">${n > 0 ? '+' : ''}${n}</b>` : '<span>-</span>');
+  const rows = STATS.map(([key, label]) => {
+    const learned = x.learned[key] || 0;
+    const now = x.after ? x.after[key] : null;
+    return `<span>${label}</span><span>${x.before[key]}</span>${num(learned)}${now === null ? '<span>-</span>' : num(now - x.before[key] - learned)}<b>${now === null ? '-' : now}</b>`;
+  }).join('');
+
+  const items = (title, keys, kind) => {
+    const names = keys.filter((k) => ITEMS[k]).map((k) => esc(ITEMS[k].name));
+    return names.length ? `<p class="report-items ${kind}"><b>${title} (${names.length})</b> ${names.join(', ')}</p>` : '';
+  };
+
+  return `
+    <section class="panel report">
+      <div class="editor-head">
+        <button class="ghost small" data-act="back">Back</button>
+        <div class="name">${esc(h.name)}</div>
+      </div>
+      ${pick}
+      <div class="report-nav">
+        <button class="arrow" data-act="reportAt" data-at="${at + 1}" ${at + 1 < list.length ? '' : 'disabled'}>&lt;</button>
+        <span>Race ${x.raceNo}: ${how}</span>
+        <button class="arrow" data-act="reportAt" data-at="${at - 1}" ${at > 0 ? '' : 'disabled'}>&gt;</button>
+      </div>
+      <div class="report-grid"><i></i><i>Before</i><i>Learned</i><i>Items</i><i>Now</i>${rows}</div>
+      ${items('Items lost', x.lost, 'down') || '<p class="report-items"><b>No items lost</b></p>'}
+      ${items('Used up', x.used, 'down')}
+      ${items('Found', x.found, 'up')}
     </section>`;
 }
 
@@ -1488,6 +1567,7 @@ app.addEventListener('click', (e) => {
     case 'tab':
       state.tab = d.tab;
       state.editing = null;
+      state.report = null;
       state.petting = null;
       state.deal = null;
       return render();
@@ -1586,7 +1666,18 @@ app.addEventListener('click', (e) => {
       state.editSel = null;
       state.rot = 0;
       return render();
+    case 'report':
+      state.report = d.id;
+      state.reportAt = 0;
+      return render();
+    case 'reportAt':
+      state.reportAt = Number(d.at);
+      return render();
     case 'back':
+      if (state.report) {
+        state.report = null;
+        return render();
+      }
       state.editing = null;
       state.petting = null;
       return render();
@@ -1627,6 +1718,7 @@ app.addEventListener('click', (e) => {
     case 'bet':
       if (state.busy) return;
       return placeBet(d.id, d.clear === '1');
+    case 'ready': return toggleReady();
     case 'enter': return enterRace(d.id, true);
     case 'leave': return enterRace(d.id, false);
   }

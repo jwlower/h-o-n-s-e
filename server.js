@@ -461,7 +461,7 @@ const gluePrice = RULES.gluePrice;
 // Honses travel by email as a code: base64 of their JSON, tagged.
 const CODE_TAG = 'HONSE1:';
 function honseCode(h) {
-  const { ownerId, ownerName, status, ...rest } = h;
+  const { ownerId, ownerName, status, log, ...rest } = h;
   return CODE_TAG + Buffer.from(JSON.stringify(rest), 'utf8').toString('base64');
 }
 function honseFromCode(code) {
@@ -498,6 +498,7 @@ const MAX_ENTRIES = 2; // per player per race
 const MIN_RUNNERS = 8; // AI honses fill up to this
 const RESULTS_MS = 12000;
 const EARLY_START_MS = 10000; // auto mode: everyone online has entered
+const READY_START_MS = 5000; // ready check: everyone online is ready
 const DEFAULT_GAP_MS = 5 * 60 * 1000;
 const LAP = 100;
 const LAPS = 1;
@@ -730,6 +731,8 @@ const game = {
   sponsors: rollSponsors(),
   auto: { on: false, left: 0, gapMs: DEFAULT_GAP_MS },
   nextAt: null, // when the next race starts (auto mode)
+  ready: new Set(), // ids of players who are ready for the next race
+  readyAt: null, // when the race starts because everyone is ready
   race: null, // { runners, t }
   results: null, // last race's finishing order
   resultsUntil: null,
@@ -747,6 +750,19 @@ function onlinePlayerIds() {
   const ids = new Set();
   for (const c of clients) if (c.playerId) ids.add(c.playerId);
   return ids;
+}
+
+// When the next race starts, by timer or because everyone is ready. Or null.
+const startsAt = () => (game.nextAt && game.readyAt ? Math.min(game.nextAt, game.readyAt) : game.nextAt || game.readyAt);
+
+// If the host turned it on (db.readyStart), start the countdown once every
+// player online is ready, and call it off if that stops being true.
+function checkReady(now) {
+  const online = onlinePlayerIds();
+  const all = !!db.readyStart && online.size > 0 && [...online].every((id) => game.ready.has(id));
+  if (all === !!game.readyAt) return;
+  game.readyAt = all ? now + READY_START_MS : null;
+  broadcastWorld();
 }
 
 function runnerInfo(r) {
@@ -770,7 +786,8 @@ function worldState() {
     lap: LAP,
     laps: LAPS,
     auto: { on: game.auto.on, left: game.auto.left, gapMin: game.auto.gapMs / 60000 },
-    nextInMs: game.nextAt ? Math.max(0, game.nextAt - now) : null,
+    nextInMs: startsAt() ? Math.max(0, startsAt() - now) : null,
+    readyStart: !!db.readyStart,
     resultsInMs: game.resultsUntil ? Math.max(0, game.resultsUntil - now) : null,
     sponsors: game.sponsors,
     entries: game.entries
@@ -782,7 +799,7 @@ function worldState() {
       })
       .filter(Boolean),
     players: Object.values(db.players)
-      .map((p) => ({ id: p.id, name: p.name, online: online.has(p.id), entered: entered[p.id] || 0 }))
+      .map((p) => ({ id: p.id, name: p.name, online: online.has(p.id), ready: game.ready.has(p.id), entered: entered[p.id] || 0 }))
       .sort((a, b) => b.online - a.online || a.name.localeCompare(b.name)),
     runners: game.race ? game.race.runners.map(runnerInfo) : null,
     field:
@@ -960,6 +977,8 @@ function startRace() {
   };
   game.phase = 'racing';
   game.nextAt = null;
+  game.readyAt = null;
+  game.ready.clear();
   if (game.auto.on) game.auto.left = Math.max(0, game.auto.left - 1);
   console.log(`Race ${game.raceNo} started with ${runners.length} honses`);
   broadcastWorld();
@@ -1177,7 +1196,7 @@ function finishRace() {
   const race = game.race;
   const order = rankRunners(race.runners);
   settle(order);
-  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r), ownerId: r.ownerId, carrots: r.carrots || 0, kos: r.koCount, kills: r.killCount, learned: r.learned || null, retired: !!r.retired, grabbed: r.diedAt ? [] : r.grabbed, lost: r.lost.length }));
+  game.results = order.map((r, i) => ({ place: i + 1, ...runnerInfo(r), ownerId: r.ownerId, carrots: r.carrots || 0, kos: r.koCount, kills: r.killCount, retired: !!r.retired, report: r.report || null }));
   game.phase = 'results';
   game.resultsUntil = Date.now() + RESULTS_MS;
   console.log(`Race ${game.raceNo} won by ${order[0].name} (${order[0].owner})`);
@@ -1208,6 +1227,31 @@ function learn(h, r, i, count) {
     learned[s] = (learned[s] || 0) + 1;
   }
   return learned;
+}
+
+const LOG_MAX = 10; // races remembered per honse
+// A list of item keys without the ones in `gone`, one for one.
+function without(keys, gone) {
+  const left = [...gone];
+  return keys.filter((key) => {
+    const i = left.indexOf(key);
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
+}
+
+// What a race changed about a honse: its stats before and after, what it
+// learned, and the items it lost, used up and found. Kept with the honse.
+function logRace(h, r, place, count, before, had) {
+  const found = r.diedAt ? [] : [...r.grabbed];
+  // Something it dropped and picked up again isn't lost: it's with the player.
+  const lost = r.diedAt ? had : without(r.lost, found);
+  const used = r.diedAt ? [] : without(had, r.lost).filter((key) => ITEMS[key] && ITEMS[key].once);
+  r.report = {
+    raceNo: game.raceNo, place, count, ko: !!r.outAt, dead: !!r.diedAt,
+    before, after: r.diedAt ? null : RULES.honseStats(h, ITEMS), learned: r.learned || {}, lost, used, found,
+  };
+  h.log = [r.report, ...(h.log || [])].slice(0, LOG_MAX);
 }
 
 // Pay out places, knockouts, sponsors and bets. Carrots can go negative.
@@ -1262,6 +1306,9 @@ function settle(order) {
     h.earnings = (h.earnings || 0) + (r.carrots || 0);
     const p = db.players[r.ownerId];
     if (!p || !p.honses.includes(h.id)) continue; // profile deleted mid-race
+    const place = order.indexOf(r) + 1;
+    const before = RULES.honseStats(h, ITEMS);
+    const had = h.items.map((it) => it.key);
     if (!r.diedAt) {
       p.inventory.push(...r.grabbed);
       r.learned = learn(h, r, order.indexOf(r), order.length);
@@ -1273,12 +1320,14 @@ function settle(order) {
       }
       h.items = h.items.filter((it) => !(ITEMS[it.key] && ITEMS[it.key].once));
       r.retired = RULES.tooOld(h);
+      logRace(h, r, place, order.length, before, had);
       if (isWiped(p)) {
         p.shop = [];
         fillHonseShop(p);
       }
       continue;
     }
+    logRace(h, r, place, order.length, before, had);
     h.items = [];
     removeHonse(p, h, 'dead');
     if (isWiped(p)) {
@@ -1329,15 +1378,17 @@ function endResults() {
 
 setInterval(() => {
   const now = Date.now();
-  if (game.phase === 'lobby' && game.auto.on && game.nextAt) {
-    // Everyone online has a honse in: don't make them wait the full timer.
+  if (game.phase === 'lobby') {
+    checkReady(now);
+    // Auto mode, and everyone online has a honse in: don't make them wait the
+    // full timer. With the ready check on, being ready decides that instead.
     const online = onlinePlayerIds();
     const enteredIds = new Set(game.entries.map((e) => e.playerId));
-    if (online.size && [...online].every((id) => enteredIds.has(id)) && game.nextAt - now > EARLY_START_MS) {
+    if (!db.readyStart && game.nextAt && online.size && [...online].every((id) => enteredIds.has(id)) && game.nextAt - now > EARLY_START_MS) {
       game.nextAt = now + EARLY_START_MS;
       broadcastWorld();
     }
-    if (now >= game.nextAt) startRace();
+    if (startsAt() && now >= startsAt()) startRace();
   } else if (game.phase === 'racing') {
     stepRace(TICK_MS / 1000);
     if (game.phase === 'racing' && ++game.race.frame % 2 === 0) {
@@ -1413,6 +1464,7 @@ const actions = {
     if (!p) return { error: 'Profile not found', gone: true };
     game.entries = game.entries.filter((e) => e.playerId !== p.id);
     game.bets.delete(p.id);
+    game.ready.delete(p.id);
     for (const o of db.offers.filter((x) => x.toId === p.id)) returnOffer(o);
     db.offers = db.offers.filter((x) => x.fromId !== p.id);
     for (const id of p.honses) {
@@ -1570,6 +1622,18 @@ const actions = {
       return { error: `${MAX_ENTRIES} honses per race max` };
     }
     game.entries.push({ honseId: body.honseId, playerId: p.id });
+    broadcastWorld();
+    return {};
+  },
+
+  // { token, ready } -> say you're ready for the next race, or take it back.
+  ready(body) {
+    const p = byToken(body.token);
+    if (!p) return { error: 'Log in again', gone: true };
+    if (game.phase !== 'lobby') return { error: 'Wait until the race is over' };
+    if (body.ready) game.ready.add(p.id);
+    else game.ready.delete(p.id);
+    checkReady(Date.now());
     broadcastWorld();
     return {};
   },
@@ -1803,6 +1867,14 @@ const actions = {
     game.auto = { on: true, left: races, gapMs: Math.round(minutes * 60000) };
     if (game.phase === 'lobby') game.nextAt = Date.now() + game.auto.gapMs;
     console.log(`Auto mode: ${races} races, ${minutes} min apart`);
+    broadcastWorld();
+    return {};
+  },
+
+  // { on } -> start races 5 seconds after every player online is ready, or don't.
+  hostReady(body) {
+    db.readyStart = !!body.on;
+    save();
     broadcastWorld();
     return {};
   },

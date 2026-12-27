@@ -16,6 +16,7 @@ Source material: `honse game art.bmp` and `main menus.txt`.
 - The big screen is the host's control panel: every player's name and which honses they entered, the upcoming sponsors (with a button to show them big on the track), and the track.
 - The host starts a race whenever they like, or turns on auto mode: a number of races with a set time between them (default 5 minutes). The timer shows on the big screen and on phones.
 - In auto mode, when every player who is online has entered a honse, the timer drops to 10 seconds. Players who have not entered by then miss that race.
+- Ready check: each player taps Ready on their phone's race tab, and the big screen marks who is ready. The host can set races to start 5 seconds after every player online is ready, with or without auto mode. If someone takes it back or a player joins who isn't ready, the countdown stops. While this is on, it replaces the 10 second rule above. Everyone starts each race not ready.
 
 ## 2. Profiles
 
@@ -180,6 +181,7 @@ Each item maps to one effect, so 149 items do not need 149 separate pieces of co
 - Players whose last honse died can only buy crappy honses.
 - Stronger honse, stronger reward, stronger risk: strong honses win up to 10x the prizes, take more damage, and get things thrown at them by the crowd.
 - Honses that live learn from the race: base stats and glue price go up. Losers and weak honses learn more, as a catch-up mechanic.
+- Each honse keeps a report of its last 10 races: stats before and after, what it learned, what its item changes did to its stats, and the items it lost, used up and found. Players open it from the race tab after a race, or from the honse in their stable.
 - Honses get status effects during a race, mostly from items. Sponsor goals can use them too ("first honse to become depressed").
 - Item effects fire with big pop-up text ("BAZOOKA!").
 - Random pickups on the track: carrots, apples (heal), mystery boxes (random effect). **Not built yet.**

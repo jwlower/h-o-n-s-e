@@ -26,10 +26,13 @@ All 8 steps of the original plan are built, and so is the real race that was mea
 - Knocked out honses only drop some of their items. More Shoe and Horse means they keep more.
 - Sponsors pay more for kills than for knockouts.
 - Live standings on the big screen during the race.
+- Ready check: a Ready button on each phone, check marks on the big screen, and an option to start 5 seconds after everyone is ready.
 
 **Honses**
 
 - Honses that learn, aging, and the happy farm.
+- Knocked out honses go back to their owners for free, and keep what they learned.
+- Race reports: stats gained and items lost, for each honse's last 10 races.
 
 **Items and combos**
 
